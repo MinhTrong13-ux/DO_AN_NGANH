@@ -9,7 +9,7 @@ https://docs.djangoproject.com/en/6.0/topics/settings/
 For the full list of settings and their values, see
 https://docs.djangoproject.com/en/6.0/ref/settings/
 """
-
+import os
 from pathlib import Path
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
@@ -37,6 +37,12 @@ INSTALLED_APPS = [
     'django.contrib.sessions',
     'django.contrib.messages',
     'django.contrib.staticfiles',
+    'digitalagricultureapp.apps.DigitalagricultureappConfig',
+    'cloudinary_storage',
+    'cloudinary',
+    'drf_yasg',
+    'rest_framework',
+    'oauth2_provider',
 ]
 
 MIDDLEWARE = [
@@ -67,19 +73,34 @@ TEMPLATES = [
 ]
 
 WSGI_APPLICATION = 'digitalagriculture.wsgi.application'
-
+AUTH_USER_MODEL = 'digitalagricultureapp.User'
 
 # Database
 # https://docs.djangoproject.com/en/6.0/ref/settings/#databases
 
 DATABASES = {
     'default': {
-        'ENGINE': 'django.db.backends.sqlite3',
-        'NAME': BASE_DIR / 'db.sqlite3',
+    'ENGINE': 'django.db.backends.mysql',
+    'NAME': 'digitalagriculture',
+    'USER': 'root',
+    'PASSWORD': '140105',
+    'HOST': ''
     }
 }
 
+import cloudinary.api
+cloudinary.config(
+    cloud_name='root',
+    api_key='842631817628383',
+    api_secret='NACHou5TwrwqyABkmULr474gOnU'
+)
 
+REST_FRAMEWORK = {
+
+    'DEFAULT_AUTHENTICATION_CLASSES': (
+    'oauth2_provider.contrib.rest_framework.OAuth2Authentication',
+    )
+}
 # Password validation
 # https://docs.djangoproject.com/en/6.0/ref/settings/#auth-password-validators
 
@@ -115,3 +136,4 @@ USE_TZ = True
 # https://docs.djangoproject.com/en/6.0/howto/static-files/
 
 STATIC_URL = 'static/'
+
