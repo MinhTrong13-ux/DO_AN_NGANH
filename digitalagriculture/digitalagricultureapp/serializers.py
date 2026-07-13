@@ -1,0 +1,221 @@
+from datetime import timedelta, date
+from decimal import Decimal
+from django.db.models import Sum
+from django.utils import timezone
+from rest_framework import serializers
+from .models import (User, Farmer, Company, Store, Province, Commune, RiceVariety,StandardProcess, Field, CropSeason, DailyTask, Expense, Harvest,Category, Product, Order, OrderItem, Event, Notification
+)
+
+
+class ProvinceSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Province
+        fields = '__all__'
+
+class CommuneSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Commune
+        fields = '__all__'
+
+
+class BaseUserSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = User
+        fields = ['id', 'phone', 'first_name', 'last_name', 'email', 'avatar',
+                  'province', 'commune', 'address_detail', 'password']
+        extra_kwargs = {
+            'password': {'write_only': True, 'required': True}
+        }
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        if instance.avatar and hasattr(instance.avatar, 'url'):
+            data['avatar'] = instance.avatar.url
+        return data
+
+    def create(self, validated_data):
+        password = validated_data.pop('password', None)
+        model_class = self.Meta.model
+        user = model_class(**validated_data)
+        if password:
+            user.set_password(password)
+
+        user.save()
+        return user
+
+
+class FarmerSerializer(BaseUserSerializer):
+    class Meta(BaseUserSerializer.Meta):
+        model = Farmer
+        fields = BaseUserSerializer.Meta.fields
+
+
+class CompanySerializer(BaseUserSerializer):
+    class Meta(BaseUserSerializer.Meta):
+        model = Company
+        fields = BaseUserSerializer.Meta.fields + ['tax_code', 'is_verified', 'description']
+        read_only_fields = ['is_verified']
+
+
+class StoreSerializer(BaseUserSerializer):
+    class Meta(BaseUserSerializer.Meta):
+        model = Store
+        fields = BaseUserSerializer.Meta.fields + ['tax_code', 'is_verified', 'description']
+        read_only_fields = ['is_verified']
+
+
+class RiceVarietySerializer(serializers.ModelSerializer):
+    class Meta:
+        model = RiceVariety
+        fields = '__all__'
+
+
+class StandardProcessSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = StandardProcess
+        fields = '__all__'
+
+
+class FieldSerializer(serializers.ModelSerializer):
+    farmer = FarmerSerializer(read_only=True)
+    class Meta:
+        model = Field
+        fields = '__all__'
+        read_only_fields = ['farmer','created_at', 'updated_at']
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        if instance.image:
+            data['image'] = instance.image.url
+        return data
+
+class CropSeasonSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = CropSeason
+        fields = '__all__'
+        read_only_fields = ['expected_harvest', 'created_at', 'updated_at']
+
+    def create(self, validated_data):
+        sowing_days = validated_data.get('sowing_days')
+        rice_variety = validated_data.get('rice_variety')
+        if sowing_days and rice_variety:
+            validated_data['expected_harvest'] = sowing_days + timedelta(days=rice_variety.growth_days)
+        return super().create(validated_data)
+
+    def update(self, instance, validated_data):
+        sowing_days = validated_data.get('sowing_days', instance.sowing_days)
+        rice_variety = validated_data.get('rice_variety', instance.rice_variety)
+        if sowing_days and rice_variety:
+            validated_data['expected_harvest'] = sowing_days + timedelta(days=rice_variety.growth_days)
+        return super().update(instance, validated_data)
+
+
+class DailyTaskSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = DailyTask
+        fields = '__all__'
+        read_only_fields = ['work_date', 'actual_date']
+    def _handle_task_(self, validated_data, instance=None):
+        crop_season = validated_data.get('crop_season', instance.crop_season if instance else None)
+        standard_process = validated_data.get('standard_process', instance.standard_process if instance else None)
+        status = validated_data.get('status', instance.status if instance else 'PENDING')
+        if crop_season and standard_process:
+            validated_data['work_date'] = crop_season.sowing_days + timedelta(days=standard_process.day_age)
+        if status == 'COMPLETED':
+            if not (instance and instance.actual_date):
+                validated_data['actual_date'] = timezone.now().date()
+        else:
+            validated_data['actual_date'] = None
+        return validated_data
+
+    def create(self, validated_data):
+        validated_data = self._handle_task_(validated_data)
+        return super().create(validated_data)
+
+    def update(self, instance, validated_data):
+        validated_data = self._handle_task_(validated_data, instance)
+        return super().update(instance, validated_data)
+
+
+class ExpenseSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Expense
+        fields = '__all__'
+        read_only_fields = ['created_at', 'updated_at']
+
+
+class HarvestSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Harvest
+        fields = '__all__'
+        read_only_fields = ['total_income', 'total_cost', 'profit']
+
+    def _harvest_financials(self, validated_data, instance=None):
+        crop_season = validated_data.get('crop_season', instance.crop_season if instance else None)
+        yield_kg = validated_data.get('yield_kg', instance.yield_kg if instance else Decimal('0.00'))
+        selling_price = validated_data.get('selling_price', instance.selling_price if instance else Decimal('0.00'))
+
+        total_expense = Expense.objects.filter(crop_season=crop_season).aggregate(Sum('amount'))['amount__sum']
+        total_cost = total_expense if total_expense is not None else Decimal('0.00')
+
+        total_income = yield_kg * selling_price
+        profit = total_income - total_cost
+
+        validated_data['total_cost'] = total_cost
+        validated_data['total_income'] = total_income
+        validated_data['profit'] = profit
+        return validated_data
+
+    def create(self, validated_data):
+        validated_data = self._harvest_financials(validated_data)
+        return super().create(validated_data)
+
+    def update(self, instance, validated_data):
+        validated_data = self._harvest_financials(validated_data, instance)
+        return super().update(instance, validated_data)
+
+
+class CategorySerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Category
+        fields = '__all__'
+        read_only_fields = ['created_at', 'updated_at']
+
+
+class ProductSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Product
+        fields = '__all__'
+        read_only_fields = ['created_at', 'updated_at']
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        if instance.image:
+            data['image'] = instance.image.url if hasattr(instance.image, 'url') else str(instance.image)
+        return data
+
+
+class OrderItemSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = OrderItem
+        fields = '__all__'
+
+
+class OrderSerializer(serializers.ModelSerializer):
+    items = OrderItemSerializer(many=True, read_only=True, source='orderitem_set')
+    class Meta:
+        model = Order
+        fields = '__all__'
+        read_only_fields = ['created_at', 'updated_at']
+
+
+class EventSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Event
+        fields = '__all__'
+        read_only_fields = ['created_at', 'updated_at']
+
+class NotificationSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Notification
+        fields = '__all__'
+        read_only_fields = ['created_at', 'updated_at']
