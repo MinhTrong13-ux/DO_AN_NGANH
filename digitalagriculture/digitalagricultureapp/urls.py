@@ -10,6 +10,11 @@ r.register('stores', views.StoreViewSet)
 r.register('fields', views.FieldViewSet)
 r.register('cropseasons', views.CropSeasonViewSet)
 r.register('dailytasks', views.DailyTaskViewSet)
+r.register('products', views.ProductViewSet)
+r.register('events', views.EventViewSet)
+r.register('orders', views.OrderViewSet)
+r.register('webhooks', views.WebhookViewSet,basename='webhooks')
+r.register('harvests', views.HarvestViewSet,basename='harvests')
 urlpatterns = [
     path('',include(r.urls)),
 ]

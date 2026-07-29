@@ -1,3 +1,5 @@
+from typing import re
+
 import cloudinary
 from django.db import transaction
 from django.shortcuts import render, get_object_or_404
@@ -8,9 +10,12 @@ from rest_framework.exceptions import ValidationError, PermissionDenied
 from rest_framework.parsers import MultiPartParser, JSONParser
 from rest_framework.viewsets import ViewSet
 from rest_framework.response import Response
-from . import perms,serializers
-from .models import Category, Farmer, Company, Store, Field, CropSeason, DailyTask, StandardProcess
-from .serializers import CropSeasonSerializer, DailyTaskSerializer
+from . import perms, serializers, paginators
+from .models import Category, Farmer, Company, Store, Field, CropSeason, DailyTask, StandardProcess, Product, Event, \
+    Order, OrderItem, Expense, DebtTransaction, DebtBalance, Harvest
+from .serializers import CropSeasonSerializer, DailyTaskSerializer, ProductSerializer, EventSerializer, OrderSerializer, \
+    HarvestSerializer
+from .utils import generate_vietqr_url, get_expense_category
 
 
 # Create your views here.
@@ -46,16 +51,43 @@ class CategoryViewSet(viewsets.ViewSet,generics.ListAPIView,generics.DestroyAPIV
     def perform_destroy(self, instance):
         instance.delete()
 
-class FarmerViewSet(viewsets.GenericViewSet, mixins.CreateModelMixin):
+
+class BaseUserViewSet(viewsets.GenericViewSet,
+                      mixins.CreateModelMixin,
+                      mixins.RetrieveModelMixin,
+                      mixins.UpdateModelMixin,
+                      mixins.DestroyModelMixin):
+
+    def get_permissions(self):
+        if self.action == 'create':
+            return [permissions.AllowAny()]
+        return [permissions.IsAuthenticated()]
+
+    def perform_destroy(self, instance):
+        instance.is_active = False
+        instance.save()
+
+    @action( methods=['post'],detail=True, url_path='change-password')
+    def change_password(self, request, pk=None):
+        user = self.get_object()
+        serializer = serializers.ChangePasswordSerializer(data=request.data)
+        if serializer.is_valid():
+            if not user.check_password(serializer.validated_data.get("old_password")):
+                return Response({"old_password": ["Mật khẩu cũ không chính xác."]},status=status.HTTP_400_BAD_REQUEST)
+            user.set_password(serializer.validated_data.get("new_password"))
+            user.save()
+            return Response({"detail": "Đổi mật khẩu thành công!"}, status=status.HTTP_200_OK)
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+class FarmerViewSet(BaseUserViewSet):
     queryset = Farmer.objects.filter(is_active=True)
     serializer_class = serializers.FarmerSerializer
 
-class CompanyViewSet(viewsets.GenericViewSet, mixins.CreateModelMixin):
-    queryset = Company.objects.filter(is_active=True, is_verified=True)
+class CompanyViewSet(BaseUserViewSet):
+    queryset = Company.objects.filter(is_active=True)
     serializer_class = serializers.CompanySerializer
 
-class StoreViewSet(viewsets.GenericViewSet, mixins.CreateModelMixin):
-    queryset = Store.objects.filter(is_active=True, is_verified=True)
+class StoreViewSet(BaseUserViewSet):
+    queryset = Store.objects.filter(is_active=True)
     serializer_class = serializers.StoreSerializer
 
 
@@ -150,11 +182,7 @@ class CropSeasonViewSet(viewsets.GenericViewSet, generics.ListAPIView,generics.D
                 task_serializer.is_valid(raise_exception=True)
                 task_serializer.save()
                 generated_tasks_data.append(task_serializer.data)
-        return Response({
-            "success": True,
-            "message": f"Đã tự động sinh {len(generated_tasks_data)} nhiệm vụ chăm sóc.",
-            "tasks": generated_tasks_data
-        }, status=status.HTTP_201_CREATED)
+        return Response({"success": True,"message": f"Đã tự động sinh {len(generated_tasks_data)} nhiệm vụ chăm sóc.","tasks": generated_tasks_data}, status=status.HTTP_201_CREATED)
 
     def perform_destroy(self, instance):
         instance.active = False
@@ -182,3 +210,240 @@ class DailyTaskViewSet(viewsets.GenericViewSet,generics.ListAPIView,generics.Des
         serializer.save()
         return Response(serializer.data,status = status.HTTP_200_OK)
 
+class ProductViewSet(viewsets.GenericViewSet,generics.ListAPIView,generics.DestroyAPIView):
+    queryset = Product.objects.filter(active=True)
+    serializer_class = serializers.ProductSerializer
+    pagination_class = paginators.ProductPaginator
+    parser_classes = (MultiPartParser,JSONParser)
+
+    def get_permissions(self):
+        if self.action in ['create_product']:
+            return [perms.IsVerifiedStore()]
+        if self.action in ['update_product','destroy','my_products']:
+            return [perms.IsProductOwnerAndVerified()]
+        return [permissions.IsAuthenticated()]
+
+    @action(methods =['post'],detail = False, url_path='create')
+    def create_product(self, request):
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        serializer.save(store=request.user.store)
+        return Response(serializer.data, status=status.HTTP_201_CREATED)
+
+    @action(methods=['put', 'patch'], detail=True, url_path='update')
+    def update_product(self, request, pk=None):
+        instance = self.get_object()
+        is_partial = request.method == 'PATCH'
+        serializer = self.get_serializer(instance, data=request.data, partial=is_partial)
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+        return Response(serializer.data, status=status.HTTP_200_OK)
+
+    @action(methods=['get'], detail=False, url_path='my-products')
+    def my_products(self, request):
+        queryset = Product.objects.select_related('store').filter(store=request.user)
+        page = self.paginate_queryset(queryset)
+        if page is not None:
+            serializer = self.get_serializer(page, many=True)
+            return self.get_paginated_response(serializer.data)
+        serializer = self.get_serializer(queryset, many=True)
+        return Response(serializer.data, status=status.HTTP_200_OK)
+
+    def perform_destroy(self, instance):
+        instance.active = False
+        instance.save()
+
+class EventViewSet(viewsets.GenericViewSet,generics.ListAPIView,generics.DestroyAPIView):
+    queryset = Event.objects.filter(active=True)
+    serializer_class = serializers.EventSerializer
+    parser_classes = (MultiPartParser,JSONParser)
+    pagination_class = paginators.EventPaginator
+
+    def get_permissions(self):
+        if self.action in ['destroy','my_events','update_event']:
+            return [perms.IsEventOwnerAndVerified()]
+        if self.action in ['create_event']:
+            return [perms.IsVerifiedCompany()]
+        return [permissions.IsAuthenticated()]
+
+    @action(methods=['post'],detail=False, url_path='create')
+    def create_event(self, request):
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        serializer.save(company=request.user.company)
+        return Response(serializer.data, status=status.HTTP_201_CREATED)
+
+    @action(methods=['put', 'patch'], detail=True, url_path='update')
+    def update_event(self, request, pk=None):
+        instance = self.get_object()
+        is_partial = request.method == 'PATCH'
+        serializer = self.get_serializer(instance, data=request.data, partial=is_partial)
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+        return Response(serializer.data, status=status.HTTP_200_OK)
+
+    @action(methods =['get'],detail = False, url_path='my-events')
+    def my_events(self, request):
+        queryset = Event.objects.select_related('company').filter(company=request.user)
+        page = self.paginate_queryset(queryset)
+        if page is not None:
+            serializer = self.get_serializer(page, many=True)
+            return self.get_paginated_response(serializer.data)
+        serializer = self.get_serializer(queryset, many=True)
+        return Response(serializer.data, status=status.HTTP_200_OK)
+
+    def perform_destroy(self, instance):
+        instance.active = False
+        instance.save()
+
+class OrderViewSet(viewsets.GenericViewSet,generics.ListAPIView,generics.DestroyAPIView):
+    queryset = Order.objects.filter(active=True)
+    serializer_class = serializers.OrderSerializer
+    parser_classes = (MultiPartParser,JSONParser)
+
+    def get_permissions(self):
+        if self.action == ['create_order']:
+            return [perms.IsFarmer()]
+        if self.action == ['destroy']:
+            return [permissions.IsAdminUser()]
+        return [permissions.IsAuthenticated()]
+
+    def get_queryset(self):
+        user = self.request.user
+        if not user.is_authenticated:
+            return Order.objects.none()
+        if hasattr(user,'farmer'):
+            return Order.objects.filter(farmer=user.farmer,active=True)
+        if hasattr(user,'store'):
+            return Order.objects.filter(store = user.store,active=True)
+        return Order.objects.none()
+
+    @action(methods=['post'],detail=False, url_path='create')
+    def create_order(self, request):
+        data = request.data
+        store_id = data.get('store_id')
+        crop_season_id = data.get('crop_season_id')
+        payment_method = data.get('payment_method','cash')
+        items = data.get('items',[])
+
+        if not items:
+            return Response({'error': 'Đơn hàng không có sản phẩm'}, status=status.HTTP_400_BAD_REQUEST)
+        order_status = 'waiting_payment' if payment_method == 'banking' else 'confirmed'
+        with transaction.atomic():
+            order = Order.objects.create(
+                farmer=request.user.farmer,
+                store_id=store_id,
+                crop_season_id=crop_season_id,
+                payment_method=payment_method,
+                status=order_status,
+                total=0
+            )
+
+            total_amount = 0
+            for item in items:
+                product = Product.objects.select_for_update().get(id=item['product_id'])
+                qty = int(item['quantity'])
+
+                if product.stock < qty:
+                    raise ValidationError(f"Sản phẩm {product.name} chỉ còn {product.stock}.")
+                product.stock -= qty
+                product.save()
+                item_total = product.price * qty
+                total_amount += item_total
+                OrderItem.objects.create(order=order,product=product,quantity=qty,price=product.price)
+            order.total = total_amount
+            order.save()
+
+            if payment_method == 'debt':
+                debt_balance, _ = DebtBalance.objects.get_or_create(
+                    farmer=request.user.farmer,
+                    store_id=store_id,
+                    defaults={'total_amount': 0}
+                )
+                debt_balance.total_amount += order.total
+                debt_balance.save()
+
+                DebtTransaction.objects.create(debt_balance=debt_balance,order=order,transaction_type='INCREASE',amount=order.total,
+                    note=f"Mua nợ vật tư đơn hàng #{order.id}"
+                )
+                if crop_season_id:
+                    expense_category = get_expense_category(product.category.name)
+                    payment_status = "Mua nợ" if payment_method == 'debt' else "Đã thanh toán"
+
+                    Expense.objects.create(
+                        crop_season_id=crop_season_id,
+                        category=expense_category,
+                        amount=item_total,
+                        note=f"{payment_status}: {qty} x {product.name} (ĐH #{order.id})"
+                    )
+
+            response_data = {"order_id": order.id,"total": total_amount,"status": order.status,"payment_method": payment_method}
+            if payment_method == 'banking':
+                response_data['qr_url'] = generate_vietqr_url(order)
+            return Response(response_data, status=status.HTTP_201_CREATED)
+
+
+class WebhookViewSet(viewsets.ViewSet):
+    permission_classes = [permissions.AllowAny]
+    @action(methods=['post'], detail=False, url_path='banking')
+    def banking(self, request):
+        transactions_data = request.data.get('data', [])
+        for txn in transactions_data:
+            description = txn.get('description', '').upper()
+            amount = float(txn.get('amount', 0))
+            match = re.search(r'DH_(\d+)', description)
+            if match:
+                order_id = match.group(1)
+                try:
+                    with transaction.atomic():
+                        order = Order.objects.select_for_update().get(id=order_id, status='waiting_payment')
+                        if amount >= float(order.total):
+                            order.status = 'confirmed'
+                            order.save()
+                            if order.crop_season:
+                                Expense.objects.create(
+                                    crop_season=order.crop_season,
+                                    category='OTHER',
+                                    amount=order.total,
+                                    note=f"Thanh toán tự động vật tư ĐH #{order.id}"
+                                )
+                except Order.DoesNotExist:
+                    continue
+        return Response({"error": 0, "message": "Webhook processed successfully"}, status=status.HTTP_200_OK)
+
+class HarvestViewSet(viewsets.GenericViewSet,generics.ListAPIView,generics.DestroyAPIView):
+    serializer_class = serializers.HarvestSerializer
+    parser_classes = (MultiPartParser,JSONParser)
+
+    def get_queryset(self):
+        user = self.request.user
+        if user and user.is_authenticated and hasattr(user,'farmer'):
+            return Harvest.objects.filter(crop_season__field__farmer=user.farmer)
+        return Harvest.objects.none()
+
+    def get_permissions(self):
+        return [perms.IsCropOwner()]
+
+    @action(methods=['post'], detail=False, url_path='create')
+    def create_harvest(self, request):
+        crop_season_id = request.data.get('crop_season')
+        if Harvest.objects.filter(crop_season_id=crop_season_id).exists():
+            return Response({"error", 'Vụ mùa này đã được ghi nhận số liệu thu hoạch trước đó!'},status.HTTP_400_BAD_REQUEST)
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+        return Response(serializer.data, status=status.HTTP_201_CREATED)
+
+    @action(methods=['put', 'patch'], detail=True, url_path='update')
+    def update_harvest(self, request, pk=None):
+        instance = self.get_object()
+        is_partial = request.method == 'PATCH'
+        serializer = self.get_serializer(instance, data=request.data, partial=is_partial)
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+        return Response(serializer.data, status=status.HTTP_200_OK)
+
+    def perform_destroy(self, instance):
+        instance.active = False
+        instance.save()
+        return Response(status=status.HTTP_204_NO_CONTENT)

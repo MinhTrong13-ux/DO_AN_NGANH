@@ -28,34 +28,23 @@ class IsCropOwner(permissions.BasePermission):
     def has_object_permission(self, request, view, obj):
         return obj.field.farmer == request.user.farmer
 
-class IsCompany(permissions.BasePermission):
+class IsVerifiedCompany(permissions.BasePermission):
     def has_permission(self, request, view):
-        return bool(request.user and request.user.is_authenticated and hasattr(request.user, 'company'))
+        return request.user and request.user.is_authenticated and hasattr(request.user, 'company') and request.user.company.is_verified == True
 
-class IsStore(permissions.BasePermission):
+class IsVerifiedStore(permissions.BasePermission):
     def has_permission(self, request, view):
-        return bool(request.user and request.user.is_authenticated and hasattr(request.user, 'store')
-        )
+        return request.user and  request.user.is_authenticated and  hasattr(request.user, 'store') and  request.user.store.is_verified == True
 
-
-class IsProductOwner(permissions.BasePermission):
+class IsProductOwnerAndVerified(permissions.BasePermission):
     def has_permission(self, request, view):
-        return bool(request.user and request.user.is_authenticated)
-
+        return request.user and request.user.is_authenticated and  hasattr(request.user, 'store') and request.user.store.is_verified == True
     def has_object_permission(self, request, view, obj):
-        if request.user.is_staff:
-            return True
-        return bool(hasattr(request.user, 'store') and request.user.store is not None and obj.store == request.user.store)
+        return request.user.is_staff or (obj.store == request.user.store)
 
-class IsStoreOrReadOnly(permissions.BasePermission):
+class IsEventOwnerAndVerified(permissions.BasePermission):
     def has_permission(self, request, view):
-        if request.method in SAFE_METHODS:
-            return True
-        return bool(request.user and request.user.is_authenticated and hasattr(request.user, 'store'))
-
-class IsEventOwner(permissions.BasePermission):
-    def has_permission(self, request, view):
-        return bool(request.user and request.user.is_authenticated)
+        return request.user and request.user.is_authenticated and hasattr(request.user, 'company') and request.user.company.is_verified == True
     def has_object_permission(self, request, view, obj):
         return request.user.is_staff or (obj.company == request.user.company)
 
@@ -63,6 +52,5 @@ class IsEventOwner(permissions.BasePermission):
 class IsTaskOwner(permissions.BasePermission):
     def has_permission(self, request, view):
         return bool(request.user and request.user.is_authenticated and hasattr(request.user, 'farmer'))
-
     def has_object_permission(self, request, view, obj):
         return obj.crop_season.field.farmer == request.user.farmer
