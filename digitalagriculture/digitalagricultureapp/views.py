@@ -1,31 +1,27 @@
-from typing import re
+import re
+from decimal import Decimal, InvalidOperation
 
 import cloudinary
+import cloudinary.uploader
 from django.db import transaction
-from django.shortcuts import render, get_object_or_404
-from  django.http import HttpResponse
 from rest_framework import viewsets, generics, permissions, serializers, status, mixins
 from rest_framework.decorators import action
 from rest_framework.exceptions import ValidationError, PermissionDenied
 from rest_framework.parsers import MultiPartParser, JSONParser
-from rest_framework.viewsets import ViewSet
 from rest_framework.response import Response
 from . import perms, serializers, paginators
 from .models import Category, Farmer, Company, Store, Field, CropSeason, DailyTask, StandardProcess, Product, Event, \
-    Order, OrderItem, Expense, DebtTransaction, DebtBalance, Harvest
-from .serializers import CropSeasonSerializer, DailyTaskSerializer, ProductSerializer, EventSerializer, OrderSerializer, \
-    HarvestSerializer
-from .utils import generate_vietqr_url, get_expense_category
+    Order, OrderItem, Expense, DebtTransaction, DebtBalance, Harvest, RiceVariety
+from .utils import generate_vietqr_url, get_expense_category, generate_standard_process
 
 
-# Create your views here.
 class CategoryViewSet(viewsets.ViewSet,generics.ListAPIView,generics.DestroyAPIView):
     queryset = Category.objects.all()
     serializer_class =serializers.CategorySerializer
 
     def get_permissions(self):
         if self.action in ['create_category','update_category','destroy']:
-            return [perms.IsStore()]
+            return [perms.IsVerifiedStore()]
         return [permissions.AllowAny()]
     @action(methods=['post'], detail=False, url_path='create')
     def create_category(self, request):
@@ -52,12 +48,7 @@ class CategoryViewSet(viewsets.ViewSet,generics.ListAPIView,generics.DestroyAPIV
         instance.delete()
 
 
-class BaseUserViewSet(viewsets.GenericViewSet,
-                      mixins.CreateModelMixin,
-                      mixins.RetrieveModelMixin,
-                      mixins.UpdateModelMixin,
-                      mixins.DestroyModelMixin):
-
+class BaseUserViewSet(viewsets.GenericViewSet,mixins.CreateModelMixin, mixins.RetrieveModelMixin, mixins.UpdateModelMixin,mixins.DestroyModelMixin):
     def get_permissions(self):
         if self.action == 'create':
             return [permissions.AllowAny()]
@@ -78,6 +69,7 @@ class BaseUserViewSet(viewsets.GenericViewSet,
             user.save()
             return Response({"detail": "Đổi mật khẩu thành công!"}, status=status.HTTP_200_OK)
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+
 class FarmerViewSet(BaseUserViewSet):
     queryset = Farmer.objects.filter(is_active=True)
     serializer_class = serializers.FarmerSerializer
@@ -108,12 +100,14 @@ class FieldViewSet(viewsets.ViewSet, generics.ListAPIView, generics.RetrieveAPIV
         if not user.is_authenticated or not hasattr(user, 'farmer'):
             return Field.objects.none()
         return Field.objects.filter(farmer=user.farmer, active=True)
+
     @action(methods=['post'], detail=False, url_path='create')
     def create_field(self, request):
         s = serializers.FieldSerializer(data=request.data)
         s.is_valid(raise_exception=True)
         field = s.save(farmer=request.user.farmer)
         return Response(serializers.FieldSerializer(field).data,status = status.HTTP_201_CREATED)
+
     @action(methods=['put','patch'], detail=True, url_path='update')
     def update_field(self, request, pk=None):
         field = self.get_object()
@@ -122,6 +116,7 @@ class FieldViewSet(viewsets.ViewSet, generics.ListAPIView, generics.RetrieveAPIV
         s.is_valid(raise_exception=True)
         field_update = s.save(farmer=request.user.farmer)
         return Response(serializers.FieldSerializer(field_update).data,status = status.HTTP_200_OK)
+
     def perform_destroy(self, instance):
         if instance.image:
             cloudinary.uploader.destroy(instance.image.public_id)
@@ -130,7 +125,7 @@ class FieldViewSet(viewsets.ViewSet, generics.ListAPIView, generics.RetrieveAPIV
 
 
 class CropSeasonViewSet(viewsets.GenericViewSet, generics.ListAPIView,generics.DestroyAPIView):
-    serializer_class = CropSeasonSerializer
+    serializer_class = serializers.CropSeasonSerializer
     queryset = CropSeason.objects.filter(active=True)
     parser_classes = (MultiPartParser,JSONParser)
     def get_queryset(self):
@@ -169,7 +164,7 @@ class CropSeasonViewSet(viewsets.GenericViewSet, generics.ListAPIView,generics.D
                 {"error": "Không tìm thấy quy trình chuẩn nào cho giống lúa của vụ mùa này."},
                 status=status.HTTP_404_NOT_FOUND
             )
-        with transaction.atomic():
+        with transaction.atomic():#dùng để gộp nhiều thao tác cơ sở dữ liệu thành một giao dịch duy nhất (1 là tất cả thành công, 2 là không gì cả)
             DailyTask.objects.filter(crop_season=crop_season, status='PENDING').delete()
             generated_tasks_data = []
             for process in standard_processes:
@@ -178,7 +173,7 @@ class CropSeasonViewSet(viewsets.GenericViewSet, generics.ListAPIView,generics.D
                     "standard_process": process.pk,
                     "status": "PENDING"
                 }
-                task_serializer = DailyTaskSerializer(data=task_raw_data)
+                task_serializer = serializers.DailyTaskSerializer(data=task_raw_data)
                 task_serializer.is_valid(raise_exception=True)
                 task_serializer.save()
                 generated_tasks_data.append(task_serializer.data)
@@ -201,6 +196,7 @@ class DailyTaskViewSet(viewsets.GenericViewSet,generics.ListAPIView,generics.Des
 
     def get_permissions(self):
         return [perms.IsTaskOwner()]
+
     @action(methods=['put', 'patch'], detail=True, url_path='update')
     def update_dailytask(self, request, pk=None):
         instance = self.get_object()
@@ -217,7 +213,7 @@ class ProductViewSet(viewsets.GenericViewSet,generics.ListAPIView,generics.Destr
     parser_classes = (MultiPartParser,JSONParser)
 
     def get_permissions(self):
-        if self.action in ['create_product']:
+        if self.action == 'create_product':
             return [perms.IsVerifiedStore()]
         if self.action in ['update_product','destroy','my_products']:
             return [perms.IsProductOwnerAndVerified()]
@@ -262,7 +258,7 @@ class EventViewSet(viewsets.GenericViewSet,generics.ListAPIView,generics.Destroy
     def get_permissions(self):
         if self.action in ['destroy','my_events','update_event']:
             return [perms.IsEventOwnerAndVerified()]
-        if self.action in ['create_event']:
+        if self.action == 'create_event':
             return [perms.IsVerifiedCompany()]
         return [permissions.IsAuthenticated()]
 
@@ -302,9 +298,9 @@ class OrderViewSet(viewsets.GenericViewSet,generics.ListAPIView,generics.Destroy
     parser_classes = (MultiPartParser,JSONParser)
 
     def get_permissions(self):
-        if self.action == ['create_order']:
+        if self.action == 'create_order':
             return [perms.IsFarmer()]
-        if self.action == ['destroy']:
+        if self.action == 'destroy':
             return [permissions.IsAdminUser()]
         return [permissions.IsAuthenticated()]
 
@@ -328,7 +324,10 @@ class OrderViewSet(viewsets.GenericViewSet,generics.ListAPIView,generics.Destroy
 
         if not items:
             return Response({'error': 'Đơn hàng không có sản phẩm'}, status=status.HTTP_400_BAD_REQUEST)
-        order_status = 'waiting_payment' if payment_method == 'banking' else 'confirmed'
+        if payment_method == 'banking':
+            order_status = 'waiting_payment'
+        else:
+            order_status = 'confirmed'
         with transaction.atomic():
             order = Order.objects.create(
                 farmer=request.user.farmer,
@@ -355,6 +354,8 @@ class OrderViewSet(viewsets.GenericViewSet,generics.ListAPIView,generics.Destroy
             order.save()
 
             if payment_method == 'debt':
+            # get_or_create: trả về 2 phần thủ tuple là debt_balance (Đối tượng được tìm thấy hoặc tạo mới)
+            # và bool (True nếu bản ghi vừa được tạo mới, False nếu bản ghi đã có sẵn, không dùng đến bool nên thay bằng _ để bỏ qua)
                 debt_balance, _ = DebtBalance.objects.get_or_create(
                     farmer=request.user.farmer,
                     store_id=store_id,
@@ -368,8 +369,10 @@ class OrderViewSet(viewsets.GenericViewSet,generics.ListAPIView,generics.Destroy
                 )
                 if crop_season_id:
                     expense_category = get_expense_category(product.category.name)
-                    payment_status = "Mua nợ" if payment_method == 'debt' else "Đã thanh toán"
-
+                    if payment_method == 'debt':
+                        payment_status = "Mua nợ"
+                    else:
+                        payment_status = "Đã thanh toán"
                     Expense.objects.create(
                         crop_season_id=crop_season_id,
                         category=expense_category,
@@ -385,30 +388,43 @@ class OrderViewSet(viewsets.GenericViewSet,generics.ListAPIView,generics.Destroy
 
 class WebhookViewSet(viewsets.ViewSet):
     permission_classes = [permissions.AllowAny]
+
     @action(methods=['post'], detail=False, url_path='banking')
     def banking(self, request):
         transactions_data = request.data.get('data', [])
+
         for txn in transactions_data:
             description = txn.get('description', '').upper()
-            amount = float(txn.get('amount', 0))
+
+            try:
+                amount = Decimal(str(txn.get('amount', 0)))
+            except (InvalidOperation, ValueError):
+                continue
+
             match = re.search(r'DH_(\d+)', description)
-            if match:
-                order_id = match.group(1)
-                try:
-                    with transaction.atomic():
-                        order = Order.objects.select_for_update().get(id=order_id, status='waiting_payment')
-                        if amount >= float(order.total):
-                            order.status = 'confirmed'
-                            order.save()
-                            if order.crop_season:
-                                Expense.objects.create(
-                                    crop_season=order.crop_season,
-                                    category='OTHER',
-                                    amount=order.total,
-                                    note=f"Thanh toán tự động vật tư ĐH #{order.id}"
-                                )
-                except Order.DoesNotExist:
-                    continue
+            if not match:
+                continue
+
+            order_id = match.group(1)
+            try:
+                with transaction.atomic():
+                    order = Order.objects.select_for_update().get(id=order_id, status='waiting_payment')
+
+                    if amount >= Decimal(str(order.total)):
+                        order.status = 'confirmed'
+                        order.save()
+
+                        if order.crop_season:
+                            Expense.objects.create(
+                                crop_season=order.crop_season,
+                                category='OTHER',
+                                amount=order.total,
+                                note=f"Thanh toán tự động vật tư ĐH #{order.id}"
+                            )
+            except Order.DoesNotExist:
+                continue
+            except Exception:
+                continue
         return Response({"error": 0, "message": "Webhook processed successfully"}, status=status.HTTP_200_OK)
 
 class HarvestViewSet(viewsets.GenericViewSet,generics.ListAPIView,generics.DestroyAPIView):
@@ -447,3 +463,25 @@ class HarvestViewSet(viewsets.GenericViewSet,generics.ListAPIView,generics.Destr
         instance.active = False
         instance.save()
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class RiceVarietyViewSet(viewsets.ModelViewSet):
+    queryset = RiceVariety.objects.all()
+    serializer_class = serializers.RiceVarietySerializer
+
+    def get_permissions(self):
+        if self.action == 'destroy':
+            return [permissions.IsAdminUser()]
+        return [permissions.IsAuthenticated()]
+
+    def perform_create(self, serializer):
+        rice_variety = serializer.save()
+        generate_standard_process(rice_variety)
+
+    def perform_destroy(self, instance):
+        instance.active = False
+        instance.save()
+class StandardProcessViewSet(viewsets.GenericViewSet,mixins.ListModelMixin,mixins.RetrieveModelMixin,mixins.UpdateModelMixin):
+    queryset = StandardProcess.objects.all().order_by('day_age')
+    serializer_class = serializers.StandardProcessSerializer
+    filterset_fields = ['rice_variety']

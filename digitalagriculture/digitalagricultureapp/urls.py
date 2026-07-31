@@ -15,6 +15,8 @@ r.register('events', views.EventViewSet)
 r.register('orders', views.OrderViewSet)
 r.register('webhooks', views.WebhookViewSet,basename='webhooks')
 r.register('harvests', views.HarvestViewSet,basename='harvests')
+r.register('ricevarieties', views.RiceVarietyViewSet)
+r.register('standardprocess', views.StandardProcessViewSet)
 urlpatterns = [
     path('',include(r.urls)),
 ]

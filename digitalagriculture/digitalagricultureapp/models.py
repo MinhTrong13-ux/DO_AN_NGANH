@@ -265,6 +265,7 @@ class Event(BaseModel):
         return self.title
 
 
+
 class Notification(BaseModel):
     user = models.ForeignKey(User, on_delete=models.CASCADE)
     title = models.CharField(max_length=255)
