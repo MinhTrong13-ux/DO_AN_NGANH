@@ -48,6 +48,20 @@ class CategoryViewSet(viewsets.ViewSet,generics.ListAPIView,generics.DestroyAPIV
         instance.delete()
 
 
+class UserViewSet(viewsets.GenericViewSet):
+    permission_classes = [permissions.IsAuthenticated]
+    @action(methods=['get'], detail=False, url_path='me')
+    def me(self, request):
+        user = request.user
+        if hasattr(user, 'farmer'):
+            serializer = serializers.FarmerSerializer(user.farmer, context={'request': request})
+        elif hasattr(user, 'company'):
+            serializer = serializers.CompanySerializer(user.company, context={'request': request})
+        elif hasattr(user, 'store'):
+            serializer = serializers.StoreSerializer(user.store, context={'request': request})
+        else:
+            serializer = serializers.BaseUserSerializer(user, context={'request': request})
+        return Response(serializer.data, status=status.HTTP_200_OK)
 class BaseUserViewSet(viewsets.GenericViewSet,mixins.CreateModelMixin, mixins.RetrieveModelMixin, mixins.UpdateModelMixin,mixins.DestroyModelMixin):
     def get_permissions(self):
         if self.action == 'create':
@@ -58,17 +72,19 @@ class BaseUserViewSet(viewsets.GenericViewSet,mixins.CreateModelMixin, mixins.Re
         instance.is_active = False
         instance.save()
 
-    @action( methods=['post'],detail=True, url_path='change-password')
-    def change_password(self, request, pk=None):
-        user = self.get_object()
-        serializer = serializers.ChangePasswordSerializer(data=request.data)
-        if serializer.is_valid():
-            if not user.check_password(serializer.validated_data.get("old_password")):
-                return Response({"old_password": ["Mật khẩu cũ không chính xác."]},status=status.HTTP_400_BAD_REQUEST)
-            user.set_password(serializer.validated_data.get("new_password"))
-            user.save()
-            return Response({"detail": "Đổi mật khẩu thành công!"}, status=status.HTTP_200_OK)
-        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+    @action(methods=['post'], url_path='change-password', detail=False)
+    def change_password(self, request):
+        u = request.user
+        s = serializers.ChangePasswordSerializer(data=request.data)
+        s.is_valid(raise_exception=True)
+        if not u.check_password(s.validated_data['old_password']):
+            return Response({'error': 'Mật khẩu cũ không đúng'},
+                            status=status.HTTP_400_BAD_REQUEST)
+        u.set_password(s.validated_data['new_password'])
+        u.save()
+
+        return Response({'message': 'Đổi mật khẩu thành công'},
+                        status=status.HTTP_200_OK)
 
 class FarmerViewSet(BaseUserViewSet):
     queryset = Farmer.objects.filter(is_active=True)

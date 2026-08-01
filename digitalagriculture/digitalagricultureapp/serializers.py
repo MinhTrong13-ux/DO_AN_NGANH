@@ -19,13 +19,25 @@ class CommuneSerializer(serializers.ModelSerializer):
 
 
 class BaseUserSerializer(serializers.ModelSerializer):
+    role = serializers.SerializerMethodField()
     class Meta:
         model = User
-        fields = ['id', 'phone', 'first_name', 'last_name', 'email', 'avatar',
+        fields = ['id', 'phone','role', 'first_name', 'last_name', 'email', 'avatar',
                   'province', 'commune', 'address_detail', 'password']
         extra_kwargs = {
             'password': {'write_only': True, 'required': False}
         }
+
+    def get_role(self, obj):
+        if hasattr(obj, 'farmer'):
+            return 'farmer'
+        elif hasattr(obj, 'company'):
+            return 'company'
+        elif hasattr(obj, 'store'):
+            return 'store'
+        elif obj.is_superuser or obj.is_staff:
+            return 'admin'
+        return 'user'
 
     def to_representation(self, instance):
         data = super().to_representation(instance)

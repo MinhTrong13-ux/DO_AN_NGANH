@@ -4,6 +4,7 @@ from . import views
 from .admin import admin_site
 r = DefaultRouter()
 r.register('categories', views.CategoryViewSet)
+r.register('users', views.UserViewSet,basename='users')
 r.register('farmers', views.FarmerViewSet)
 r.register('companies', views.CompanyViewSet)
 r.register('stores', views.StoreViewSet)
