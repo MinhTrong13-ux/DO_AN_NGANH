@@ -18,6 +18,8 @@ r.register('webhooks', views.WebhookViewSet,basename='webhooks')
 r.register('harvests', views.HarvestViewSet,basename='harvests')
 r.register('ricevarieties', views.RiceVarietyViewSet)
 r.register('standardprocess', views.StandardProcessViewSet)
+r.register('provinces', views.ProvinceViewSet)
+r.register('communes', views.CommuneViewSet)
 urlpatterns = [
     path('',include(r.urls)),
 ]

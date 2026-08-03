@@ -11,7 +11,7 @@ from rest_framework.parsers import MultiPartParser, JSONParser
 from rest_framework.response import Response
 from . import perms, serializers, paginators
 from .models import Category, Farmer, Company, Store, Field, CropSeason, DailyTask, StandardProcess, Product, Event, \
-    Order, OrderItem, Expense, DebtTransaction, DebtBalance, Harvest, RiceVariety
+    Order, OrderItem, Expense, DebtTransaction, DebtBalance, Harvest, RiceVariety, Commune, Province
 from .utils import generate_vietqr_url, get_expense_category, generate_standard_process
 
 
@@ -501,3 +501,29 @@ class StandardProcessViewSet(viewsets.GenericViewSet,mixins.ListModelMixin,mixin
     queryset = StandardProcess.objects.all().order_by('day_age')
     serializer_class = serializers.StandardProcessSerializer
     filterset_fields = ['rice_variety']
+
+
+class ProvinceViewSet(viewsets.ModelViewSet):
+    queryset = Province.objects.all()
+    serializer_class = serializers.ProvinceSerializer
+
+    def get_permissions(self):
+            if self.action in ['list', 'retrieve']:
+                return [permissions.AllowAny()]
+            return [permissions.IsAdminUser]
+
+class CommuneViewSet(viewsets.ModelViewSet):
+    queryset = Commune.objects.all()
+    serializer_class = serializers.CommuneSerializer
+
+    def get_permissions(self):
+        if self.action in ['list', 'retrieve']:
+            return [permissions.AllowAny()]
+        return [permissions.IsAdminUser]
+
+    def get_queryset(self):
+        queryset = super().get_queryset()
+        province_id = self.request.query_params.get('province_id')
+        if province_id:
+            queryset = queryset.filter(province_id=province_id)
+        return queryset
