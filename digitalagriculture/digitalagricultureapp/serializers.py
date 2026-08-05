@@ -104,7 +104,7 @@ class FieldSerializer(serializers.ModelSerializer):
     class Meta:
         model = Field
         fields = '__all__'
-        read_only_fields = ['farmer','created_at', 'updated_at']
+        read_only_fields = ['farmer','active','created_at', 'updated_at']
     def to_representation(self, instance):
         data = super().to_representation(instance)
         if instance.image:
@@ -117,6 +117,25 @@ class CropSeasonSerializer(serializers.ModelSerializer):
         fields = '__all__'
         read_only_fields = ['expected_harvest', 'created_at', 'updated_at']
 
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+
+        if instance.field:
+            data['field'] = FieldSerializer(instance.field).data
+
+        if instance.rice_variety:
+            data['rice_variety'] = RiceVarietySerializer(instance.rice_variety).data
+
+
+        if hasattr(instance, 'dailytask_set'):
+            tasks = instance.dailytask_set.all()
+            data['tasks'] = DailyTaskDetailSerializer(tasks, many=True).data
+
+        if hasattr(instance, 'harvest_set') and instance.harvest_set.exists():
+            harvest = instance.harvest_set.first()
+            data['harvest'] = HarvestSerializer(harvest).data
+
+        return data
     def create(self, validated_data):
         sowing_days = validated_data.get('sowing_days')
         rice_variety = validated_data.get('rice_variety')
@@ -131,6 +150,12 @@ class CropSeasonSerializer(serializers.ModelSerializer):
             validated_data['expected_harvest'] = sowing_days + timedelta(days=rice_variety.growth_days)
         return super().update(instance, validated_data)
 
+class DailyTaskDetailSerializer(serializers.ModelSerializer):
+    standard_process = StandardProcessSerializer(read_only=True)
+
+    class Meta:
+        model = DailyTask
+        fields = '__all__'
 
 class DailyTaskSerializer(serializers.ModelSerializer):
     class Meta:

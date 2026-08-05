@@ -72,6 +72,8 @@ class BaseUserViewSet(viewsets.GenericViewSet,mixins.CreateModelMixin, mixins.Re
         instance.is_active = False
         instance.save()
 
+
+
     @action(methods=['post'], url_path='change-password', detail=False)
     def change_password(self, request):
         u = request.user
@@ -144,11 +146,17 @@ class CropSeasonViewSet(viewsets.GenericViewSet, generics.ListAPIView,generics.D
     serializer_class = serializers.CropSeasonSerializer
     queryset = CropSeason.objects.filter(active=True)
     parser_classes = (MultiPartParser,JSONParser)
+
     def get_queryset(self):
         user = self.request.user
         if user and user.is_authenticated and hasattr(user, 'farmer'):
-            return CropSeason.objects.filter(field__farmer=user.farmer)
-        return CropSeason.objects.none()
+            queryset = CropSeason.objects.filter(field__farmer=user.farmer)
+        else:
+            queryset = CropSeason.objects.none()
+        field_id = self.request.query_params.get('field_id', None)
+        if field_id is not None:
+            queryset = queryset.filter(field_id=field_id)
+        return queryset.order_by('-created_at')
     def get_permissions(self):
         return [perms.IsCropOwner()]
 
@@ -204,6 +212,10 @@ class DailyTaskViewSet(viewsets.GenericViewSet,generics.ListAPIView,generics.Des
     serializer_class = serializers.DailyTaskSerializer
     parser_classes = (MultiPartParser,JSONParser)
 
+    def get_serializer_class(self):
+        if self.action in ['list', 'retrieve']:
+            return serializers.DailyTaskDetailSerializer
+        return serializers.DailyTaskSerializer
     def get_queryset(self):
         user = self.request.user
         if user and user.is_authenticated and hasattr(user, 'farmer'):
@@ -460,7 +472,7 @@ class HarvestViewSet(viewsets.GenericViewSet,generics.ListAPIView,generics.Destr
     def create_harvest(self, request):
         crop_season_id = request.data.get('crop_season')
         if Harvest.objects.filter(crop_season_id=crop_season_id).exists():
-            return Response({"error", 'Vụ mùa này đã được ghi nhận số liệu thu hoạch trước đó!'},status.HTTP_400_BAD_REQUEST)
+            return Response({"error": 'Vụ mùa này đã được ghi nhận số liệu thu hoạch trước đó!'},status.HTTP_400_BAD_REQUEST)
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         serializer.save()
@@ -478,7 +490,7 @@ class HarvestViewSet(viewsets.GenericViewSet,generics.ListAPIView,generics.Destr
     def perform_destroy(self, instance):
         instance.active = False
         instance.save()
-        return Response(status=status.HTTP_204_NO_CONTENT)
+
 
 
 class RiceVarietyViewSet(viewsets.ModelViewSet):
