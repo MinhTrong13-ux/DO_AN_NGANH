@@ -4,7 +4,7 @@ from decimal import Decimal, InvalidOperation
 import cloudinary
 import cloudinary.uploader
 from django.db import transaction
-from rest_framework import viewsets, generics, permissions, serializers, status, mixins
+from rest_framework import viewsets, generics, permissions, serializers, status, mixins, filters
 from rest_framework.decorators import action
 from rest_framework.exceptions import ValidationError, PermissionDenied
 from rest_framework.parsers import MultiPartParser, JSONParser
@@ -105,6 +105,8 @@ class FieldViewSet(viewsets.ViewSet, generics.ListAPIView, generics.RetrieveAPIV
     queryset = Field.objects.filter(active=True)
     serializer_class = serializers.FieldSerializer
     parser_classes = (MultiPartParser,JSONParser)
+    filter_backends = [filters.SearchFilter]
+    search_fields = ['field_name', 'address_detail']
 
     def get_permissions(self):
         if self.action in ['create_field']:
@@ -146,6 +148,8 @@ class CropSeasonViewSet(viewsets.GenericViewSet, generics.ListAPIView,generics.D
     serializer_class = serializers.CropSeasonSerializer
     queryset = CropSeason.objects.filter(active=True)
     parser_classes = (MultiPartParser,JSONParser)
+    filter_backends = [filters.SearchFilter]
+    search_fields = ['rice_variety__name','sowing_days']
 
     def get_queryset(self):
         user = self.request.user
@@ -539,3 +543,11 @@ class CommuneViewSet(viewsets.ModelViewSet):
         if province_id:
             queryset = queryset.filter(province_id=province_id)
         return queryset
+
+class ExpenseViewSet(viewsets.ModelViewSet):
+    queryset = Expense.objects.all()
+    serializer_class = serializers.ExpenseSerializer
+    parser_classes = (MultiPartParser,JSONParser)
+
+    def get_permissions(self):
+        return [perms.IsCropOwner()]

@@ -20,6 +20,7 @@ r.register('ricevarieties', views.RiceVarietyViewSet)
 r.register('standardprocess', views.StandardProcessViewSet)
 r.register('provinces', views.ProvinceViewSet)
 r.register('communes', views.CommuneViewSet)
+r.register('expenses', views.ExpenseViewSet)
 urlpatterns = [
     path('',include(r.urls)),
 ]

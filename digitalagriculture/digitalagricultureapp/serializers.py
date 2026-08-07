@@ -111,22 +111,56 @@ class FieldSerializer(serializers.ModelSerializer):
             data['image'] = instance.image.url
         return data
 
+class HarvestSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Harvest
+        fields = '__all__'
+        read_only_fields = ['created_at', 'updated_at','active','total_income', 'total_cost', 'profit']
+
+    def _harvest_financials(self, validated_data, instance=None):
+        crop_season = validated_data.get('crop_season', instance.crop_season if instance else None)
+        yield_kg = validated_data.get('yield_kg', instance.yield_kg if instance else Decimal('0.00'))
+        selling_price = validated_data.get('selling_price', instance.selling_price if instance else Decimal('0.00'))
+        total_expense = Expense.objects.filter(crop_season=crop_season).aggregate(Sum('amount'))['amount__sum']
+        total_cost = total_expense if total_expense is not None else Decimal('0.00')
+        total_income = yield_kg * selling_price
+        profit = total_income - total_cost
+
+        validated_data['total_cost'] = total_cost
+        validated_data['total_income'] = total_income
+        validated_data['profit'] = profit
+        return validated_data
+
+    def create(self, validated_data):
+        validated_data = self._harvest_financials(validated_data)
+        harvest= super().create(validated_data)
+        crop_season = harvest.crop_season
+        crop_season.status = 'COMPLETED'
+        crop_season.save()
+        return harvest
+
+    def update(self, instance, validated_data):
+        validated_data = self._harvest_financials(validated_data, instance)
+        return super().update(instance, validated_data)
+
 class CropSeasonSerializer(serializers.ModelSerializer):
+    harvest = HarvestSerializer(read_only=True)
+    total_expenses = serializers.SerializerMethodField()
     class Meta:
         model = CropSeason
         fields = '__all__'
         read_only_fields = ['expected_harvest', 'created_at', 'updated_at']
 
+    def get_total_expenses(self, obj):
+        total = obj.expense_set.aggregate(total=Sum('amount'))['total']
+        return float(total) if total is not None else 0.0
+
     def to_representation(self, instance):
         data = super().to_representation(instance)
-
         if instance.field:
             data['field'] = FieldSerializer(instance.field).data
-
         if instance.rice_variety:
             data['rice_variety'] = RiceVarietySerializer(instance.rice_variety).data
-
-
         if hasattr(instance, 'dailytask_set'):
             tasks = instance.dailytask_set.all()
             data['tasks'] = DailyTaskDetailSerializer(tasks, many=True).data
@@ -191,37 +225,7 @@ class ExpenseSerializer(serializers.ModelSerializer):
         read_only_fields = ['created_at', 'updated_at']
 
 
-class HarvestSerializer(serializers.ModelSerializer):
-    class Meta:
-        model = Harvest
-        fields = '__all__'
-        read_only_fields = ['created_at', 'updated_at','active','total_income', 'total_cost', 'profit']
 
-    def _harvest_financials(self, validated_data, instance=None):
-        crop_season = validated_data.get('crop_season', instance.crop_season if instance else None)
-        yield_kg = validated_data.get('yield_kg', instance.yield_kg if instance else Decimal('0.00'))
-        selling_price = validated_data.get('selling_price', instance.selling_price if instance else Decimal('0.00'))
-        total_expense = Expense.objects.filter(crop_season=crop_season).aggregate(Sum('amount'))['amount__sum']
-        total_cost = total_expense if total_expense is not None else Decimal('0.00')
-        total_income = yield_kg * selling_price
-        profit = total_income - total_cost
-
-        validated_data['total_cost'] = total_cost
-        validated_data['total_income'] = total_income
-        validated_data['profit'] = profit
-        return validated_data
-
-    def create(self, validated_data):
-        validated_data = self._harvest_financials(validated_data)
-        harvest= super().create(validated_data)
-        crop_season = harvest.crop_season
-        crop_season.status = 'COMPLETED'
-        crop_season.save()
-        return harvest
-
-    def update(self, instance, validated_data):
-        validated_data = self._harvest_financials(validated_data, instance)
-        return super().update(instance, validated_data)
 
 
 class CategorySerializer(serializers.ModelSerializer):
