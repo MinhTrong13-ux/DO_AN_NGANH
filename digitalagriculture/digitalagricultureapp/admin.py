@@ -8,7 +8,7 @@ from .models import (
     User, Farmer, Company, Store, Province, Commune,
     RiceVariety, StandardProcess, Field, CropSeason,
     DailyTask, Expense, Harvest, Category, Product,
-    Order, OrderItem, Event, Notification
+    Order, OrderItem, Event, Notification, BankName
 )
 
 class DigitalAgricultureAdminSite(admin.AdminSite):
@@ -87,6 +87,10 @@ class UserAdmin(admin.ModelAdmin):
             return 'Quản trị viên (Admin)'
         return 'Chưa phân loại'
 
+class BankAdmin(admin.ModelAdmin):
+    list_display = ('code','bank_name')
+    search_fields = ('code', 'bank_name')
+    list_filter = ('active',)
 
 class FarmerAdmin(admin.ModelAdmin):
     list_display = ('phone', 'email', 'first_name', 'last_name', 'province', 'commune', 'is_active')
@@ -204,3 +208,4 @@ admin_site.register(Notification, NotificationAdmin)
 admin_site.register(DailyTask, DailyTaskAdmin)
 admin_site.register(Expense)
 admin_site.register(Harvest)
+admin_site.register(BankName,BankAdmin)

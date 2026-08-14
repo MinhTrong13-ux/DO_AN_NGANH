@@ -28,11 +28,21 @@ class CustomUserManager(BaseUserManager):
             raise ValueError('Superuser phải có is_superuser=True.')
         return self.create_user(phone, password, **extra_fields)
 
+class BaseModel(models.Model):
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    active = models.BooleanField(default=True)
+
+    class Meta:
+        abstract = True
 
 class Province(models.Model):
     name = models.CharField(max_length=100)
     def __str__(self):
         return self.name
+    class Meta:
+        verbose_name = 'Tỉnh'
+        verbose_name_plural = 'Tỉnh'
 
 
 class Commune(models.Model):
@@ -40,6 +50,9 @@ class Commune(models.Model):
     name = models.CharField(max_length=100)
     def __str__(self):
         return self.name
+    class Meta:
+        verbose_name = 'Xã'
+        verbose_name_plural = 'Xã'
 
 
 class User(AbstractUser):
@@ -71,28 +84,24 @@ class Company(User):
         verbose_name_plural = 'Doanh nghiệp'
 
 
+class BankName(BaseModel):
+    code = models.CharField(max_length=10, unique=True)
+    bank_name = models.CharField(max_length=100)
+
+    class Meta:
+        verbose_name = 'Ngân hàng'
+        verbose_name_plural = 'Ngân hàng'
 
 class Store(User):
     tax_code = models.CharField(max_length=50, unique=True, null=True, blank=True)
     is_verified = models.BooleanField(default=False)
     description = models.TextField(blank=True)
-    bank_id = models.CharField(max_length=20, null=True, blank=True, help_text="Mã ngân hàng (VD: MB, VCB, TCB)")
+    bank = models.ForeignKey(BankName, on_delete=models.SET_NULL, null=True)
     bank_account_no = models.CharField(max_length=50, null=True, blank=True, help_text="Số tài khoản")
     bank_account_name = models.CharField(max_length=255, null=True, blank=True, help_text="Tên chủ tài khoản (Viết hoa không dấu)")
     class Meta:
         verbose_name = 'Cửa hàng'
         verbose_name_plural = 'Cửa hàng'
-
-
-
-class BaseModel(models.Model):
-    created_at = models.DateTimeField(auto_now_add=True)
-    updated_at = models.DateTimeField(auto_now=True)
-    active = models.BooleanField(default=True)
-
-    class Meta:
-        abstract = True
-
 
 class RiceVariety(models.Model):
     name = models.CharField(max_length=100)
@@ -100,6 +109,10 @@ class RiceVariety(models.Model):
     description = models.TextField(blank=True)
     def __str__(self):
         return self.name
+    class Meta:
+        verbose_name = 'Giống lúa'
+        verbose_name_plural = 'Giống lúa'
+
 
 
 class StandardProcess(models.Model):
@@ -109,6 +122,10 @@ class StandardProcess(models.Model):
     description = models.TextField(blank=True)
     def __str__(self):
         return self.title
+
+    class Meta:
+        verbose_name = 'Quy trình chuẩn'
+        verbose_name_plural = 'Quy trình chuẩn'
 
 
 class Field(BaseModel):
@@ -126,6 +143,10 @@ class Field(BaseModel):
     commune = models.ForeignKey(Commune, on_delete=models.SET_NULL, null=True)
     address_detail = models.TextField()
 
+    class Meta:
+        verbose_name = 'Ruộng'
+        verbose_name_plural = 'Ruộng'
+
 
 class CropSeason(BaseModel):
     STATUS_CHOICES = (
@@ -138,6 +159,10 @@ class CropSeason(BaseModel):
     sowing_days = models.DateField()
     expected_harvest = models.DateField()
     status = models.CharField(max_length=10, choices=STATUS_CHOICES,default='PREPARE')
+
+    class Meta:
+        verbose_name = 'Mùa vụ'
+        verbose_name_plural = 'Mùa vụ'
 
 
 class DailyTask(models.Model):
@@ -154,6 +179,10 @@ class DailyTask(models.Model):
     def __str__(self):
         return self.standard_process.title
 
+    class Meta:
+        verbose_name = 'Danh sách công việc'
+        verbose_name_plural = 'Danh sách công việc'
+
 class Expense(BaseModel):
     CATEGORY_CHOICES = (
         ('FERTILIZER', 'Phân bón'),
@@ -169,6 +198,10 @@ class Expense(BaseModel):
     amount = models.DecimalField(max_digits=12, decimal_places=2)
     note = models.TextField(blank=True)
 
+    class Meta:
+        verbose_name = 'Chi phí'
+        verbose_name_plural = 'Chi phí'
+
 
 class Harvest(BaseModel):
     crop_season = models.OneToOneField(CropSeason, on_delete=models.CASCADE, related_name="harvest")
@@ -178,6 +211,9 @@ class Harvest(BaseModel):
     total_cost = models.DecimalField(max_digits=15, decimal_places=2, default=Decimal('0.00'), editable=False)
     profit = models.DecimalField(max_digits=15, decimal_places=2, default=Decimal('0.00'), editable=False)
 
+    class Meta:
+        verbose_name = 'Thu hoạch'
+        verbose_name_plural = 'Thu hoạch'
 
 class Category(BaseModel):
     name = models.CharField(max_length=100)
@@ -186,6 +222,9 @@ class Category(BaseModel):
     def __str__(self):
         return self.name
 
+    class Meta:
+        verbose_name = 'Danh mục sản phẩm'
+        verbose_name_plural = 'Danh mục sản phẩm'
 
 class Product(BaseModel):
     store = models.ForeignKey(Store, on_delete=models.CASCADE)
@@ -197,6 +236,10 @@ class Product(BaseModel):
 
     def __str__(self):
         return self.name
+
+    class Meta:
+        verbose_name = 'Sản phẩm'
+        verbose_name_plural = 'Sản phẩm'
 
 
 class Order(BaseModel):
@@ -221,12 +264,20 @@ class Order(BaseModel):
     payment_method = models.CharField(max_length=20, choices=PAYMENT_METHODS, default='cash')
     payment_code = models.CharField(max_length=50, unique=True, null=True, blank=True)
 
+    class Meta:
+        verbose_name = 'Đơn hàng'
+        verbose_name_plural = 'Đơn hàng'
+
 
 class OrderItem(models.Model):
     order = models.ForeignKey(Order, on_delete=models.CASCADE)
     product = models.ForeignKey(Product, on_delete=models.CASCADE)
     quantity = models.IntegerField()
     price = models.DecimalField(max_digits=12, decimal_places=2)
+
+    class Meta:
+        verbose_name = 'Chi tiết đơn hàng'
+        verbose_name_plural = 'Chi tiết đơn hàng'
 
 
 class DebtBalance(BaseModel):
@@ -235,6 +286,8 @@ class DebtBalance(BaseModel):
     total_amount = models.DecimalField(max_digits=15, decimal_places=2, default=0, help_text="Tổng tiền đang nợ")
     class Meta:
         unique_together = ('farmer', 'store')
+        verbose_name = 'Sổ nợ'
+        verbose_name_plural = 'Sổ nợ'
     def __str__(self):
         return f"{self.farmer.first_name} nợ {self.store.first_name}: {self.total_amount}"
 
@@ -252,6 +305,10 @@ class DebtTransaction(BaseModel):
     def __str__(self):
         return f"{self.get_transaction_type_display()} - {self.amount}"
 
+    class Meta:
+        verbose_name = 'Giao dịch trả sau'
+        verbose_name_plural = 'Giao dịch trả sau'
+
 class Event(BaseModel):
     company = models.ForeignKey(Company, on_delete=models.CASCADE)
     title = models.CharField(max_length=255)
@@ -264,6 +321,10 @@ class Event(BaseModel):
     def __str__(self):
         return self.title
 
+    class Meta:
+        verbose_name = 'Sự kiện'
+        verbose_name_plural = 'Sự kiện'
+
 
 
 class Notification(BaseModel):
@@ -271,3 +332,7 @@ class Notification(BaseModel):
     title = models.CharField(max_length=255)
     message = models.TextField()
     is_read = models.BooleanField(default=False)
+
+    class Meta:
+        verbose_name = 'Thông báo'
+        verbose_name_plural = 'Thông báo'

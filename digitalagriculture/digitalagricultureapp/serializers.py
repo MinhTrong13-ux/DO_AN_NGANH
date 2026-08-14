@@ -3,8 +3,9 @@ from decimal import Decimal
 from django.db.models import Sum
 from django.utils import timezone
 from rest_framework import serializers
-from .models import (User, Farmer, Company, Store, Province, Commune, RiceVariety,StandardProcess, Field, CropSeason, DailyTask, Expense, Harvest,Category, Product, Order, OrderItem, Event, Notification
-)
+from .models import (User, Farmer, Company, Store, Province, Commune, RiceVariety, StandardProcess, Field, CropSeason,
+                     DailyTask, Expense, Harvest, Category, Product, Order, OrderItem, Event, Notification, BankName
+                     )
 
 
 class ProvinceSerializer(serializers.ModelSerializer):
@@ -20,10 +21,12 @@ class CommuneSerializer(serializers.ModelSerializer):
 
 class BaseUserSerializer(serializers.ModelSerializer):
     role = serializers.SerializerMethodField()
+    province__name = serializers.CharField(source='province.name', read_only=True, default='')
+    commune__name = serializers.CharField(source='commune.name', read_only=True, default='')
     class Meta:
         model = User
         fields = ['id', 'phone','role', 'first_name', 'last_name', 'email', 'avatar',
-                  'province', 'commune', 'address_detail', 'password']
+                  'province', 'commune','province__name','commune__name', 'address_detail', 'password']
         extra_kwargs = {
             'password': {'write_only': True, 'required': False}
         }
@@ -83,7 +86,7 @@ class CompanySerializer(BaseUserSerializer):
 class StoreSerializer(BaseUserSerializer):
     class Meta(BaseUserSerializer.Meta):
         model = Store
-        fields = BaseUserSerializer.Meta.fields + ['tax_code', 'is_verified', 'description','bank_id','bank_account_no','bank_account_name']
+        fields = BaseUserSerializer.Meta.fields + ['tax_code', 'is_verified', 'description','bank','bank_account_no','bank_account_name']
         read_only_fields = ['is_verified']
 
 
@@ -143,9 +146,11 @@ class HarvestSerializer(serializers.ModelSerializer):
         validated_data = self._harvest_financials(validated_data, instance)
         return super().update(instance, validated_data)
 
+
 class CropSeasonSerializer(serializers.ModelSerializer):
     harvest = HarvestSerializer(read_only=True)
     total_expenses = serializers.SerializerMethodField()
+
     class Meta:
         model = CropSeason
         fields = '__all__'
@@ -159,8 +164,13 @@ class CropSeasonSerializer(serializers.ModelSerializer):
         data = super().to_representation(instance)
         if instance.field:
             data['field'] = FieldSerializer(instance.field).data
+
         if instance.rice_variety:
-            data['rice_variety'] = RiceVarietySerializer(instance.rice_variety).data
+            data['rice_variety'] = {
+                'id': instance.rice_variety.id,
+                'name': getattr(instance.rice_variety, 'name', '')
+            }
+
         if hasattr(instance, 'dailytask_set'):
             tasks = instance.dailytask_set.all()
             data['tasks'] = DailyTaskDetailSerializer(tasks, many=True).data
@@ -168,9 +178,20 @@ class CropSeasonSerializer(serializers.ModelSerializer):
         if hasattr(instance, 'harvest_set') and instance.harvest_set.exists():
             harvest = instance.harvest_set.first()
             data['harvest'] = HarvestSerializer(harvest).data
-
         return data
+
     def create(self, validated_data):
+        field = validated_data.get('field')
+        if field:
+            has_unharvested = CropSeason.objects.filter(
+                field=field,
+                status__in=['PREPARE', 'ONGOING']
+            ).exists()
+            if has_unharvested:
+                raise serializers.ValidationError(
+                    {
+                        "field": "Thửa ruộng này đang có mùa vụ chưa thu hoạch (đang chuẩn bị hoặc đang canh tác), không thể tạo mới."}
+                )
         sowing_days = validated_data.get('sowing_days')
         rice_variety = validated_data.get('rice_variety')
         if sowing_days and rice_variety:
@@ -185,11 +206,14 @@ class CropSeasonSerializer(serializers.ModelSerializer):
         return super().update(instance, validated_data)
 
 class DailyTaskDetailSerializer(serializers.ModelSerializer):
-    standard_process = StandardProcessSerializer(read_only=True)
-
+    standard_process_title =serializers.CharField(source='standard_process.title', read_only=True, default='')
+    standard_process_description = serializers.CharField(source='standard_process.description', read_only=True, default='')
+    field_name = serializers.CharField(source='crop_season.field.field_name', read_only=True, default='')
+    area_name = serializers.CharField(source='crop_season.field.address_detail', read_only=True, default='')
     class Meta:
         model = DailyTask
-        fields = '__all__'
+        fields = ['id','crop_season','standard_process','standard_process_title','standard_process_description','field_name','area_name','work_date','actual_date',
+            'status']
 
 class DailyTaskSerializer(serializers.ModelSerializer):
     class Meta:
@@ -225,9 +249,6 @@ class ExpenseSerializer(serializers.ModelSerializer):
         read_only_fields = ['created_at', 'updated_at']
 
 
-
-
-
 class CategorySerializer(serializers.ModelSerializer):
     class Meta:
         model = Category
@@ -244,7 +265,7 @@ class ProductSerializer(serializers.ModelSerializer):
     def to_representation(self, instance):
         data = super().to_representation(instance)
         if instance.image:
-            data['image'] = instance.image.url if hasattr(instance.image, 'url') else str(instance.image)
+            data['image'] = instance.image.url
         return data
 
 
@@ -268,8 +289,13 @@ class EventSerializer(serializers.ModelSerializer):
         fields = '__all__'
         read_only_fields = ['company','active','created_at', 'updated_at']
 
+class BankSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = BankName
+        fields = ['id', 'code', 'bank_name','created_at', 'updated_at','active']
+
 class NotificationSerializer(serializers.ModelSerializer):
     class Meta:
         model = Notification
         fields = '__all__'
-        read_only_fields = ['created_at', 'updated_at']
+        read_only_fields = ['created_at', 'updated_at','active']
