@@ -47,6 +47,7 @@ INSTALLED_APPS = [
     'drf_yasg',
     'rest_framework',
     'oauth2_provider',
+    'django_filters',
 ]
 
 MIDDLEWARE = [

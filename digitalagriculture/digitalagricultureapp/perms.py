@@ -1,7 +1,7 @@
 from django.shortcuts import get_object_or_404
 from rest_framework import permissions
-from rest_framework.permissions import SAFE_METHODS
 from .models import Field
+from .models import CropSeason
 
 
 class IsFarmer(permissions.BasePermission):
@@ -29,10 +29,8 @@ class IsCropOwner(permissions.BasePermission):
                 field = get_object_or_404(Field, pk=field_id)
                 return field.farmer == request.user.farmer
             elif crop_season_id:
-                from .models import CropSeason
                 crop_season = get_object_or_404(CropSeason, pk=crop_season_id)
                 return crop_season.field.farmer == request.user.farmer
-
         return True
 
     def has_object_permission(self, request, view, obj):

@@ -8,7 +8,7 @@ from .models import (
     User, Farmer, Company, Store, Province, Commune,
     RiceVariety, StandardProcess, Field, CropSeason,
     DailyTask, Expense, Harvest, Category, Product,
-    Order, OrderItem, Event, Notification, BankName
+    Order, OrderItem, Event, Notification, BankName, Cart, CartItem
 )
 
 class DigitalAgricultureAdminSite(admin.AdminSite):
@@ -209,3 +209,5 @@ admin_site.register(DailyTask, DailyTaskAdmin)
 admin_site.register(Expense)
 admin_site.register(Harvest)
 admin_site.register(BankName,BankAdmin)
+admin_site.register(Cart)
+admin_site.register(CartItem)

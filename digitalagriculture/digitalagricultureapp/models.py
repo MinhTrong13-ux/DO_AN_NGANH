@@ -1,3 +1,8 @@
+from django.db.models import Sum
+from django.db.models.signals import post_save, post_delete
+from django.dispatch import receiver
+from django.utils import timezone
+
 from cloudinary.models import CloudinaryField
 from django.contrib.auth.base_user import BaseUserManager
 from django.contrib.auth.models import AbstractUser
@@ -210,18 +215,36 @@ class Harvest(BaseModel):
     total_income = models.DecimalField(max_digits=15, decimal_places=2, default=Decimal('0.00'), editable=False)
     total_cost = models.DecimalField(max_digits=15, decimal_places=2, default=Decimal('0.00'), editable=False)
     profit = models.DecimalField(max_digits=15, decimal_places=2, default=Decimal('0.00'), editable=False)
+    actual_harvest_date = models.DateField(default=timezone.now,null=True, blank=True)
 
     class Meta:
         verbose_name = 'Thu hoạch'
         verbose_name_plural = 'Thu hoạch'
 
+@receiver([post_save, post_delete], sender=Expense)
+def update_harvest_financials(sender, instance, **kwargs):
+    crop_season = instance.crop_season
+    if not crop_season:
+        return
+    harvest = Harvest.objects.filter(crop_season=crop_season).first()
+    if not harvest:
+        return
+    total_expense = Expense.objects.filter(crop_season=crop_season).aggregate(Sum('amount'))['amount__sum']
+    total_cost = total_expense if total_expense is not None else Decimal('0.00')
+    yield_kg = harvest.yield_kg or Decimal('0.00')
+    selling_price = harvest.selling_price or Decimal('0.00')
+    total_income = yield_kg * selling_price
+    profit = total_income - total_cost
+    harvest.total_cost = total_cost
+    harvest.total_income = total_income
+    harvest.profit = profit
+    harvest.save(update_fields=['total_cost', 'total_income', 'profit'])
+
 class Category(BaseModel):
     name = models.CharField(max_length=100)
     description = models.TextField(blank=True)
-
     def __str__(self):
         return self.name
-
     class Meta:
         verbose_name = 'Danh mục sản phẩm'
         verbose_name_plural = 'Danh mục sản phẩm'
@@ -278,6 +301,14 @@ class OrderItem(models.Model):
     class Meta:
         verbose_name = 'Chi tiết đơn hàng'
         verbose_name_plural = 'Chi tiết đơn hàng'
+
+class Cart(BaseModel):
+    farmer = models.OneToOneField(Farmer, on_delete=models.CASCADE, related_name="cart")
+
+class CartItem(models.Model):
+    cart = models.ForeignKey(Cart, on_delete=models.CASCADE, related_name="items")
+    product = models.ForeignKey(Product, on_delete=models.CASCADE)
+    quantity = models.IntegerField(default=1)
 
 
 class DebtBalance(BaseModel):

@@ -4,7 +4,8 @@ from django.db.models import Sum
 from django.utils import timezone
 from rest_framework import serializers
 from .models import (User, Farmer, Company, Store, Province, Commune, RiceVariety, StandardProcess, Field, CropSeason,
-                     DailyTask, Expense, Harvest, Category, Product, Order, OrderItem, Event, Notification, BankName
+                     DailyTask, Expense, Harvest, Category, Product, Order, OrderItem, Event, Notification, BankName,
+                     CartItem, Cart
                      )
 
 
@@ -115,10 +116,11 @@ class FieldSerializer(serializers.ModelSerializer):
         return data
 
 class HarvestSerializer(serializers.ModelSerializer):
+    cost_breakdown = serializers.SerializerMethodField()
     class Meta:
         model = Harvest
         fields = '__all__'
-        read_only_fields = ['created_at', 'updated_at','active','total_income', 'total_cost', 'profit']
+        read_only_fields = ['created_at', 'updated_at','active','total_income', 'total_cost', 'profit','cost_breakdown']
 
     def _harvest_financials(self, validated_data, instance=None):
         crop_season = validated_data.get('crop_season', instance.crop_season if instance else None)
@@ -146,6 +148,19 @@ class HarvestSerializer(serializers.ModelSerializer):
         validated_data = self._harvest_financials(validated_data, instance)
         return super().update(instance, validated_data)
 
+    def get_cost_breakdown(self, obj):
+        expenses = Expense.objects.filter(crop_season=obj.crop_season)
+        aggregated_costs = expenses.values('category').annotate(total=Sum('amount'))
+        breakdown = {item['category']: item['total'] for item in aggregated_costs}
+
+        return {
+            'fertilizer': breakdown.get('FERTILIZER', Decimal('0.00')),
+            'pesticide': breakdown.get('PESTICIDE', Decimal('0.00')),
+            'seed': breakdown.get('SEED', Decimal('0.00')),
+            'salary': breakdown.get('SALARY', Decimal('0.00')),
+            'drone': breakdown.get('DRONE', Decimal('0.00')),
+            'other': breakdown.get('OTHER', Decimal('0.00')),
+        }
 
 class CropSeasonSerializer(serializers.ModelSerializer):
     harvest = HarvestSerializer(read_only=True)
@@ -270,9 +285,16 @@ class ProductSerializer(serializers.ModelSerializer):
 
 
 class OrderItemSerializer(serializers.ModelSerializer):
+    product_name = serializers.ReadOnlyField(source='product.name')
+    product_image = serializers.SerializerMethodField()
     class Meta:
         model = OrderItem
         fields = '__all__'
+
+    def get_product_image(self, obj):
+        if obj.product and obj.product.image:
+            return obj.product.image.url
+        return None
 
 
 class OrderSerializer(serializers.ModelSerializer):
@@ -293,6 +315,37 @@ class BankSerializer(serializers.ModelSerializer):
     class Meta:
         model = BankName
         fields = ['id', 'code', 'bank_name','created_at', 'updated_at','active']
+
+class CartItemSerializer(serializers.ModelSerializer):
+    product_name = serializers.ReadOnlyField(source='product.name')
+    product_price = serializers.ReadOnlyField(source='product.price')
+    product_image = serializers.SerializerMethodField()
+    subtotal = serializers.SerializerMethodField()
+    class Meta:
+        model = CartItem
+        fields = ['id', 'product', 'product_name', 'product_price', 'product_image', 'quantity', 'subtotal']
+    def get_product_image(self, obj):
+        if obj.product.image:
+            return obj.product.image.url
+        return None
+    def get_subtotal(self, obj):
+        return obj.product.price * obj.quantity
+
+class CartSerializer(serializers.ModelSerializer):
+    items = CartItemSerializer(many=True, read_only=True)
+    total_price = serializers.SerializerMethodField()
+    total_items = serializers.SerializerMethodField()
+    class Meta:
+        model = Cart
+        fields = ['id', 'items', 'total_price', 'total_items']
+    def get_total_price(self, obj):
+        return sum(item.product.price * item.quantity for item in obj.items.all())
+    def get_total_items(self, obj):
+        return sum(item.quantity for item in obj.items.all())
+
+class AddToCartSerializer(serializers.Serializer):
+    product_id = serializers.IntegerField()
+    quantity = serializers.IntegerField(default=1, min_value=1)
 
 class NotificationSerializer(serializers.ModelSerializer):
     class Meta:
