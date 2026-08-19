@@ -96,6 +96,8 @@ class BankName(BaseModel):
     class Meta:
         verbose_name = 'Ngân hàng'
         verbose_name_plural = 'Ngân hàng'
+    def __str__(self):
+        return self.bank_name
 
 class Store(User):
     tax_code = models.CharField(max_length=50, unique=True, null=True, blank=True)
@@ -163,8 +165,15 @@ class CropSeason(BaseModel):
     rice_variety = models.ForeignKey(RiceVariety, on_delete=models.CASCADE)
     sowing_days = models.DateField()
     expected_harvest = models.DateField()
-    status = models.CharField(max_length=10, choices=STATUS_CHOICES,default='PREPARE')
-
+    status = models.CharField(max_length=10, choices=STATUS_CHOICES,default='ONGOING')
+    @property
+    def name(self):
+        month_year = self.sowing_days.strftime("%m/%Y")
+        field_obj = getattr(self, 'field', None)
+        field_name = field_obj.field_name if field_obj else "Chưa có tên"
+        return f"Vụ {month_year} - {field_name}"
+    def __str__(self):
+        return self.name
     class Meta:
         verbose_name = 'Mùa vụ'
         verbose_name_plural = 'Mùa vụ'
@@ -188,6 +197,33 @@ class DailyTask(models.Model):
         verbose_name = 'Danh sách công việc'
         verbose_name_plural = 'Danh sách công việc'
 
+class Order(BaseModel):
+    STATUS = (
+        ('pending', 'Đang tiếp nhận đơn'),
+        ('waiting_payment', 'Chờ chuyển khoản'),
+        ('confirmed', 'Đã xác nhận'),
+        ('shipping', 'Đang giao hàng'),
+        ('completed', 'Đã giao'),
+        ('cancelled', 'Đã hủy đơn'),
+        ('returned','Đã trả hàng')
+    )
+    PAYMENT_METHODS = (
+        ('cash', 'Tiền mặt'),
+        ('debt', 'Ghi nợ'),
+        ('banking', 'Chuyển khoản'),
+    )
+    farmer = models.ForeignKey(Farmer, on_delete=models.CASCADE, related_name="farmer_order")
+    store = models.ForeignKey(Store, on_delete=models.CASCADE, related_name="store_order")
+    crop_season = models.ForeignKey(CropSeason, on_delete=models.SET_NULL, null=True, blank=True)
+    total = models.DecimalField(max_digits=15, decimal_places=2, default=0)
+    status = models.CharField(max_length=20, choices=STATUS, default='pending')
+    payment_method = models.CharField(max_length=20, choices=PAYMENT_METHODS, default='cash')
+    payment_code = models.CharField(max_length=50, unique=True, null=True, blank=True)
+
+    class Meta:
+        verbose_name = 'Đơn hàng'
+        verbose_name_plural = 'Đơn hàng'
+
 class Expense(BaseModel):
     CATEGORY_CHOICES = (
         ('FERTILIZER', 'Phân bón'),
@@ -202,6 +238,7 @@ class Expense(BaseModel):
     category = models.CharField(max_length=10, choices=CATEGORY_CHOICES)
     amount = models.DecimalField(max_digits=12, decimal_places=2)
     note = models.TextField(blank=True)
+    order = models.ForeignKey(Order, on_delete=models.SET_NULL, null=True, blank=True)
 
     class Meta:
         verbose_name = 'Chi phí'
@@ -263,33 +300,6 @@ class Product(BaseModel):
     class Meta:
         verbose_name = 'Sản phẩm'
         verbose_name_plural = 'Sản phẩm'
-
-
-class Order(BaseModel):
-    STATUS = (
-        ('pending', 'Đang tiếp nhận đơn'),
-        ('waiting_payment', 'Chờ chuyển khoản'),
-        ('confirmed', 'Đã xác nhận'),
-        ('shipping', 'Đang giao hàng'),
-        ('completed', 'Đã giao'),
-        ('cancelled', 'Đã hủy đơn'),
-    )
-    PAYMENT_METHODS = (
-        ('cash', 'Tiền mặt'),
-        ('debt', 'Ghi nợ'),
-        ('banking', 'Chuyển khoản'),
-    )
-    farmer = models.ForeignKey(Farmer, on_delete=models.CASCADE, related_name="farmer_order")
-    store = models.ForeignKey(Store, on_delete=models.CASCADE, related_name="store_order")
-    crop_season = models.ForeignKey(CropSeason, on_delete=models.SET_NULL, null=True, blank=True)
-    total = models.DecimalField(max_digits=15, decimal_places=2, default=0)
-    status = models.CharField(max_length=20, choices=STATUS, default='pending')
-    payment_method = models.CharField(max_length=20, choices=PAYMENT_METHODS, default='cash')
-    payment_code = models.CharField(max_length=50, unique=True, null=True, blank=True)
-
-    class Meta:
-        verbose_name = 'Đơn hàng'
-        verbose_name_plural = 'Đơn hàng'
 
 
 class OrderItem(models.Model):

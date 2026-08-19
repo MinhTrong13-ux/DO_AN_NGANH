@@ -5,7 +5,7 @@ from django.utils import timezone
 from rest_framework import serializers
 from .models import (User, Farmer, Company, Store, Province, Commune, RiceVariety, StandardProcess, Field, CropSeason,
                      DailyTask, Expense, Harvest, Category, Product, Order, OrderItem, Event, Notification, BankName,
-                     CartItem, Cart
+                     CartItem, Cart, DebtTransaction, DebtBalance
                      )
 
 
@@ -165,11 +165,12 @@ class HarvestSerializer(serializers.ModelSerializer):
 class CropSeasonSerializer(serializers.ModelSerializer):
     harvest = HarvestSerializer(read_only=True)
     total_expenses = serializers.SerializerMethodField()
-
+    name = serializers.CharField(read_only=True)
+    field_id = serializers.IntegerField(source='field.id', read_only=True)
     class Meta:
         model = CropSeason
         fields = '__all__'
-        read_only_fields = ['expected_harvest', 'created_at', 'updated_at']
+        read_only_fields = ['name','expected_harvest', 'created_at', 'updated_at']
 
     def get_total_expenses(self, obj):
         total = obj.expense_set.aggregate(total=Sum('amount'))['total']
@@ -177,9 +178,9 @@ class CropSeasonSerializer(serializers.ModelSerializer):
 
     def to_representation(self, instance):
         data = super().to_representation(instance)
+        data['field_id'] = instance.field_id
         if instance.field:
             data['field'] = FieldSerializer(instance.field).data
-
         if instance.rice_variety:
             data['rice_variety'] = {
                 'id': instance.rice_variety.id,
@@ -320,10 +321,13 @@ class CartItemSerializer(serializers.ModelSerializer):
     product_name = serializers.ReadOnlyField(source='product.name')
     product_price = serializers.ReadOnlyField(source='product.price')
     product_image = serializers.SerializerMethodField()
+    store_id = serializers.IntegerField(source='product.store.id', read_only=True)
+    store_name = serializers.CharField(source='product.store.first_name', read_only=True)
     subtotal = serializers.SerializerMethodField()
     class Meta:
         model = CartItem
-        fields = ['id', 'product', 'product_name', 'product_price', 'product_image', 'quantity', 'subtotal']
+        fields = ['id', 'product', 'product_name', 'product_price', 'product_image', 'quantity', 'subtotal', 'store_id', 'store_name']
+        read_only_fields = ['created_at', 'updated_at']
     def get_product_image(self, obj):
         if obj.product.image:
             return obj.product.image.url
@@ -346,6 +350,20 @@ class CartSerializer(serializers.ModelSerializer):
 class AddToCartSerializer(serializers.Serializer):
     product_id = serializers.IntegerField()
     quantity = serializers.IntegerField(default=1, min_value=1)
+
+
+class DebtTransactionSerializer(serializers.ModelSerializer):
+    transaction_type_display = serializers.CharField(source='get_transaction_type_display', read_only=True)
+    class Meta:
+        model = DebtTransaction
+        fields = ['id', 'transaction_type', 'transaction_type_display', 'amount', 'note', 'created_at']
+
+
+class DebtBalanceSerializer(serializers.ModelSerializer):
+    store_name = serializers.CharField(source='store.first_name', read_only=True)
+    class Meta:
+        model = DebtBalance
+        fields = ['id', 'store_name', 'total_amount']
 
 class NotificationSerializer(serializers.ModelSerializer):
     class Meta:

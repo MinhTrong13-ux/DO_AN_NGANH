@@ -14,7 +14,6 @@ r.register('dailytasks', views.DailyTaskViewSet)
 r.register('products', views.ProductViewSet)
 r.register('events', views.EventViewSet)
 r.register('orders', views.OrderViewSet)
-r.register('webhooks', views.WebhookViewSet,basename='webhooks')
 r.register('harvests', views.HarvestViewSet,basename='harvests')
 r.register('ricevarieties', views.RiceVarietyViewSet)
 r.register('standardprocess', views.StandardProcessViewSet)
@@ -23,6 +22,7 @@ r.register('communes', views.CommuneViewSet)
 r.register('expenses', views.ExpenseViewSet)
 r.register('banks', views.BankViewSet)
 r.register('carts', views.CartItemViewSet,basename='carts')
+r.register('debts', views.DebtBalanceViewSet,basename='debts')
 urlpatterns = [
     path('',include(r.urls)),
 ]

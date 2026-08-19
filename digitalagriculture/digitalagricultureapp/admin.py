@@ -8,7 +8,7 @@ from .models import (
     User, Farmer, Company, Store, Province, Commune,
     RiceVariety, StandardProcess, Field, CropSeason,
     DailyTask, Expense, Harvest, Category, Product,
-    Order, OrderItem, Event, Notification, BankName, Cart, CartItem
+    Order, OrderItem, Event, Notification, BankName, Cart, CartItem, DebtBalance, DebtTransaction
 )
 
 class DigitalAgricultureAdminSite(admin.AdminSite):
@@ -92,6 +92,10 @@ class BankAdmin(admin.ModelAdmin):
     search_fields = ('code', 'bank_name')
     list_filter = ('active',)
 
+class ExpenseAdmin(admin.ModelAdmin):
+    list_display = ('amount','category','crop_season__id')
+    list_filter = ('category','crop_season__id')
+
 class FarmerAdmin(admin.ModelAdmin):
     list_display = ('phone', 'email', 'first_name', 'last_name', 'province', 'commune', 'is_active')
     search_fields = ('phone', 'email', 'first_name', 'last_name')
@@ -146,7 +150,7 @@ class FieldAdmin(admin.ModelAdmin):
 
 
 class CropSeasonAdmin(admin.ModelAdmin):
-    list_display = ('field', 'rice_variety', 'sowing_days', 'expected_harvest', 'status')
+    list_display = ('name', 'rice_variety', 'sowing_days', 'expected_harvest', 'status','active')
     search_fields = ('field__field_name', 'rice_variety__name')
     list_filter = ('status', 'rice_variety')
 
@@ -206,8 +210,10 @@ admin_site.register(Order, OrderAdmin)
 admin_site.register(Event, EventAdmin)
 admin_site.register(Notification, NotificationAdmin)
 admin_site.register(DailyTask, DailyTaskAdmin)
-admin_site.register(Expense)
+admin_site.register(Expense,ExpenseAdmin)
 admin_site.register(Harvest)
 admin_site.register(BankName,BankAdmin)
 admin_site.register(Cart)
 admin_site.register(CartItem)
+admin_site.register(DebtBalance)
+admin_site.register(DebtTransaction)

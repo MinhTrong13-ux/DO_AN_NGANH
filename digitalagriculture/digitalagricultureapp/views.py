@@ -4,6 +4,7 @@ import cloudinary
 import cloudinary.uploader
 from django.db import transaction
 from django.db.models import Q
+from django.db.models.aggregates import Sum
 from django_filters.rest_framework import DjangoFilterBackend
 from rest_framework import viewsets, permissions, status, mixins, filters
 from rest_framework.decorators import action
@@ -172,8 +173,7 @@ class CropSeasonViewSet(mixins.ListModelMixin, mixins.DestroyModelMixin, viewset
         return Response(serializer.data, status=status.HTTP_200_OK)
 
     def perform_destroy(self, instance):
-        instance.active = False
-        instance.save()
+        instance.delete()
 
     @action(methods=['post'], detail=True, url_path='generate-tasks')
     def generate_tasks(self, request, pk=None):
@@ -340,13 +340,13 @@ class EventViewSet(mixins.ListModelMixin, mixins.DestroyModelMixin, viewsets.Gen
         instance.save()
 
 
-class OrderViewSet(mixins.ListModelMixin, mixins.DestroyModelMixin, viewsets.GenericViewSet):
+class OrderViewSet(mixins.ListModelMixin, mixins.DestroyModelMixin, viewsets.GenericViewSet, mixins.RetrieveModelMixin):
     queryset = Order.objects.filter(active=True)
     serializer_class = serializers.OrderSerializer
     parser_classes = (MultiPartParser, JSONParser)
 
     def get_permissions(self):
-        if self.action == 'create':
+        if self.action in ['create']:
             return [perms.IsFarmer()]
         if self.action == 'destroy':
             return [permissions.IsAdminUser()]
@@ -367,34 +367,13 @@ class OrderViewSet(mixins.ListModelMixin, mixins.DestroyModelMixin, viewsets.Gen
         store_id = data.get('store_id')
         crop_season_id = data.get('crop_season_id')
         payment_method = data.get('payment_method', 'cash')
-        from_cart = data.get('from_cart', False)
-        items_input = data.get('items', [])
-        is_cart_checkout = False
-
-        if from_cart or (not items_input and hasattr(request.user, 'farmer')):
-            cart_items = CartItem.objects.select_related('product', 'product__store').filter(
-                cart__farmer=request.user.farmer
-            )
-            if not cart_items.exists():
-                return Response({'error': 'Giỏ hàng đang trống'}, status=status.HTTP_400_BAD_REQUEST)
-            items = [
-                {'product_id': ci.product.id, 'quantity': ci.quantity}
-                for ci in cart_items
-            ]
-            if not store_id and cart_items.first():
-                store_id = cart_items.first().product.store_id
-
-            is_cart_checkout = True
-        else:
-            items = items_input
+        items = data.get('items', [])
         if not items:
             return Response({'error': 'Đơn hàng không có sản phẩm'}, status=status.HTTP_400_BAD_REQUEST)
-
-        if payment_method == 'banking':
-            order_status = 'waiting_payment'
-        else:
-            order_status = 'confirmed'
-
+        if not store_id:
+            return Response({'error': 'Vui lòng cung cấp store_id'}, status=status.HTTP_400_BAD_REQUEST)
+        order_status = 'waiting_payment' if payment_method == 'banking' else 'confirmed'
+        cart_item_ids_to_delete = []
         with transaction.atomic():
             order = Order.objects.create(
                 farmer=request.user.farmer,
@@ -406,7 +385,6 @@ class OrderViewSet(mixins.ListModelMixin, mixins.DestroyModelMixin, viewsets.Gen
             )
             total_amount = 0
             expense_items_to_create = []
-
             for item in items:
                 product = Product.objects.select_for_update().get(id=item['product_id'])
                 qty = int(item['quantity'])
@@ -428,69 +406,137 @@ class OrderViewSet(mixins.ListModelMixin, mixins.DestroyModelMixin, viewsets.Gen
                     'qty': qty,
                     'item_total': item_total
                 })
+                if 'cart_item_id' in item and item['cart_item_id']:
+                    cart_item_ids_to_delete.append(item['cart_item_id'])
 
             order.total = total_amount
             order.save()
-            if payment_method == 'debt':
-                debt_balance, _ = DebtBalance.objects.get_or_create(
-                    farmer=request.user.farmer,
-                    store_id=store_id,
-                    defaults={'total_amount': 0}
-                )
-                debt_balance.total_amount += order.total
-                debt_balance.save()
-                DebtTransaction.objects.create(
-                    debt_balance=debt_balance,
-                    order=order,
-                    transaction_type='INCREASE',
-                    amount=order.total,
-                    note=f"Mua nợ vật tư đơn hàng #{order.id}"
-                )
-            if crop_season_id:
-                payment_status = "Mua nợ" if payment_method == 'debt' else "Đã thanh toán"
-                for exp_item in expense_items_to_create:
-                    expense_category = get_expense_category(exp_item['category_name'])
-                    Expense.objects.create(
-                        crop_season_id=crop_season_id,
-                        category=expense_category,
-                        amount=exp_item['item_total'],
-                        note=f"{payment_status}: {exp_item['qty']} x {exp_item['product_name']} (ĐH #{order.id})"
+            if order_status == 'confirmed':
+                if payment_method == 'debt':
+                    debt_balance, _ = DebtBalance.objects.get_or_create(
+                        farmer=request.user.farmer,
+                        store_id=store_id,
+                        defaults={'total_amount': 0}
                     )
-            if is_cart_checkout:
-                CartItem.objects.filter(cart__farmer=request.user.farmer).delete()
+                    debt_balance.total_amount += order.total
+                    debt_balance.save()
+                    DebtTransaction.objects.create(
+                        debt_balance=debt_balance,
+                        order=order,
+                        transaction_type='INCREASE',
+                        amount=order.total,
+                        note=f"Mua nợ vật tư đơn hàng #{order.id}"
+                    )
+                if crop_season_id:
+                    payment_status = "Mua nợ" if payment_method == 'debt' else "Đã thanh toán (Tiền mặt)"
+                    for exp_item in expense_items_to_create:
+                        expense_category = get_expense_category(exp_item['category_name'])
+                        Expense.objects.create(
+                            order=order,
+                            crop_season_id=crop_season_id,
+                            category=expense_category,
+                            amount=exp_item['item_total'],
+                            note=f"{payment_status}: {exp_item['qty']} x {exp_item['product_name']} (ĐH #{order.id})"
+                        )
 
+            if cart_item_ids_to_delete and hasattr(request.user, 'farmer'):
+                CartItem.objects.filter(
+                    id__in=cart_item_ids_to_delete,
+                    cart__farmer=request.user.farmer
+                ).delete()
             response_data = {
                 "order_id": order.id,
                 "total": total_amount,
                 "status": order.status,
                 "payment_method": payment_method
             }
-
             if payment_method == 'banking':
                 response_data['qr_url'] = generate_vietqr_url(order)
-
             return Response(response_data, status=status.HTTP_201_CREATED)
+
+    @action(detail=True, methods=['post'], url_path='confirm-payment')
+    def confirm_payment(self, request, pk=None):
+        order = self.get_object()
+        if order.status != 'waiting_payment':
+            return Response({'error': 'Chỉ có thể xác nhận đơn hàng đang chờ thanh toán.'},
+                            status=status.HTTP_400_BAD_REQUEST)
+        with transaction.atomic():
+            order.status = 'confirmed'
+            order.save()
+            if order.crop_season_id:
+                for item in order.orderitem_set.all():
+                    expense_category = get_expense_category(item.product.category.name)
+                    Expense.objects.create(
+                        order=order,
+                        crop_season_id=order.crop_season_id,
+                        category=expense_category,
+                        amount=item.price * item.quantity,
+                        note=f"Đã thanh toán (Chuyển khoản): {item.quantity} x {item.product.name} (ĐH #{order.id})"
+                    )
+        return Response({'success': True, 'message': 'Đã xác nhận thanh toán thành công.'})
+
+    @action(detail=True, methods=['post'], url_path='cancel')
+    def cancel_order(self, request, pk=None):
+        order = self.get_object()
+        if order.status != 'waiting_payment':
+            return Response({'error': 'Chỉ có thể hủy đơn hàng đang chờ thanh toán.'},
+                            status=status.HTTP_400_BAD_REQUEST)
+        with transaction.atomic():
+            order.status = 'cancelled'
+            order.save()
+            for item in order.orderitem_set.all():
+                product = item.product
+                product.stock += item.quantity
+                product.save()
+        return Response({'success': True, 'message': 'Đã hủy đơn hàng và hoàn kho thành công.'})
+
+    @action(detail=True, methods=['post'], url_path='return')
+    def return_order(self, request, pk=None):
+        order = self.get_object()
+        if order.status != 'confirmed':
+            return Response({'error': 'Chỉ có thể trả lại hàng đối với đơn đã xác nhận.'},
+                            status=status.HTTP_400_BAD_REQUEST)
+
+        with transaction.atomic():
+            order.status = 'returned'
+            order.save()
+            for item in order.orderitem_set.all():
+                product = item.product
+                product.stock += item.quantity
+                product.save()
+            Expense.objects.filter(order=order).delete()
+            if order.payment_method == 'debt':
+                debt_trans = DebtTransaction.objects.filter(order=order, transaction_type='INCREASE').first()
+                if debt_trans:
+                    debt_balance = debt_trans.debt_balance
+                    debt_balance.total_amount -= order.total
+                    debt_balance.save()
+                    DebtTransaction.objects.create(
+                        debt_balance=debt_balance,
+                        order=order,
+                        transaction_type='DECREASE',
+                        amount=order.total,
+                        note=f"Khách trả hàng - Giảm nợ ĐH #{order.id}"
+                    )
+
+        return Response({'success': True, 'message': 'Đã trả hàng, hoàn kho và cập nhật chi phí/công nợ thành công.'})
 
 
 class CartItemViewSet(mixins.ListModelMixin, mixins.CreateModelMixin, mixins.UpdateModelMixin, mixins.DestroyModelMixin,
                       viewsets.GenericViewSet):
     serializer_class = serializers.CartItemSerializer
     parser_classes = (MultiPartParser, JSONParser)
-
     def get_permissions(self):
         return [perms.IsFarmer()]
-
     def get_queryset(self):
         user = self.request.user
         if hasattr(user, 'farmer'):
             return CartItem.objects.filter(cart__farmer=user.farmer).select_related('product', 'product__store')
         return CartItem.objects.none()
-
     def create(self, request, *args, **kwargs):
         user = request.user
         cart, _ = Cart.objects.get_or_create(farmer=user.farmer)
         product_id = request.data.get('product_id')
-
         try:
             quantity = int(request.data.get('quantity', 1))
         except ValueError:
@@ -498,24 +544,19 @@ class CartItemViewSet(mixins.ListModelMixin, mixins.CreateModelMixin, mixins.Upd
 
         if not product_id:
             return Response({"error": "Vui lòng cung cấp product_id."}, status=status.HTTP_400_BAD_REQUEST)
-
         try:
             product = Product.objects.get(id=product_id, active=True)
         except Product.DoesNotExist:
             return Response({"error": "Sản phẩm không tồn tại hoặc đã ngừng bán."}, status=status.HTTP_404_NOT_FOUND)
-
         if product.stock < quantity:
             return Response({"error": f"Sản phẩm {product.name} chỉ còn {product.stock} trong kho."},
                             status=status.HTTP_400_BAD_REQUEST)
-
         cart_item = CartItem.objects.filter(cart=cart, product=product).first()
-
         if cart_item:
             if product.stock < (cart_item.quantity + quantity):
                 return Response({
                     "error": f"Trong giỏ đã có {cart_item.quantity}. Kho chỉ còn {product.stock}, không đủ để thêm {quantity}."
                 }, status=status.HTTP_400_BAD_REQUEST)
-
             cart_item.quantity += quantity
             cart_item.save()
             serializer = self.get_serializer(cart_item)
@@ -531,20 +572,16 @@ class CartItemViewSet(mixins.ListModelMixin, mixins.CreateModelMixin, mixins.Upd
             quantity = int(request.data.get('quantity', instance.quantity))
         except ValueError:
             return Response({"error": "Số lượng không hợp lệ."}, status=status.HTTP_400_BAD_REQUEST)
-
         if quantity <= 0:
             return Response({"error": "Số lượng phải lớn hơn 0."}, status=status.HTTP_400_BAD_REQUEST)
-
         if instance.product.stock < quantity:
             return Response({
                 "error": f"Sản phẩm {instance.product.name} chỉ còn {instance.product.stock} trong kho."
             }, status=status.HTTP_400_BAD_REQUEST)
-
         instance.quantity = quantity
         instance.save()
         serializer = self.get_serializer(instance)
         return Response(serializer.data, status=status.HTTP_200_OK)
-
     @action(methods=['delete'], detail=False, url_path='clear')
     def clear_cart(self, request):
         user = request.user
@@ -556,40 +593,26 @@ class CartItemViewSet(mixins.ListModelMixin, mixins.CreateModelMixin, mixins.Upd
             }, status=status.HTTP_200_OK)
         return Response({"error": "Hành động không hợp lệ."}, status=status.HTTP_403_FORBIDDEN)
 
-class WebhookViewSet(viewsets.ViewSet):
-    permission_classes = [permissions.AllowAny()]
-    @action(methods=['post'], detail=False, url_path='banking')
-    def banking(self, request):
-        transactions_data = request.data.get('data', [])
-        for txn in transactions_data:
-            description = txn.get('description', '').upper()
-            try:
-                amount = Decimal(str(txn.get('amount', 0)))
-            except (InvalidOperation, ValueError):
-                continue
-            match = re.search(r'DH_(\d+)', description)
-            if not match:
-                continue
-            order_id = match.group(1)
-            try:
-                with transaction.atomic():
-                    order = Order.objects.select_for_update().get(id=order_id, status='waiting_payment')
-                    if amount >= Decimal(str(order.total)):
-                        order.status = 'confirmed'
-                        order.save()
-                        if order.crop_season:
-                            Expense.objects.create(
-                                crop_season=order.crop_season,
-                                category='OTHER',
-                                amount=order.total,
-                                note=f"Thanh toán tự động vật tư ĐH #{order.id}"
-                            )
-            except Order.DoesNotExist:
-                continue
-            except Exception:
-                continue
-        return Response({"error": 0, "message": "Webhook processed successfully"}, status=status.HTTP_200_OK)
 
+class DebtBalanceViewSet(viewsets.ReadOnlyModelViewSet):
+    serializer_class = serializers.DebtBalanceSerializer
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get_queryset(self):
+        return DebtBalance.objects.filter(farmer=self.request.user.farmer)
+
+    @action(detail=False, methods=['get'])
+    def summary(self, request):
+        queryset = self.get_queryset()
+        total = queryset.aggregate(total_debt=Sum('total_amount'))['total_debt']
+        return Response({'total_debt': total if total is not None else 0})
+
+    @action(detail=True, methods=['get'])
+    def transactions(self, request, pk=None):
+        debt_balance = self.get_object()
+        transactions = debt_balance.transactions.all().order_by('-created_at')
+        serializer =serializers.DebtTransactionSerializer(transactions, many=True)
+        return Response(serializer.data)
 
 class HarvestViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixins.DestroyModelMixin,
                      viewsets.GenericViewSet):
