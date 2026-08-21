@@ -2,10 +2,14 @@ import re
 from decimal import Decimal, InvalidOperation
 import cloudinary
 import cloudinary.uploader
+import openpyxl
 from django.db import transaction
 from django.db.models import Q
 from django.db.models.aggregates import Sum
+from django.http import HttpResponse
+from django.utils import timezone
 from django_filters.rest_framework import DjangoFilterBackend
+from openpyxl.utils import get_column_letter
 from rest_framework import viewsets, permissions, status, mixins, filters
 from rest_framework.decorators import action
 from rest_framework.exceptions import ValidationError
@@ -16,7 +20,7 @@ from .models import (
     Category, Farmer, Company, Store, Field, CropSeason, DailyTask,
     StandardProcess, Product, Event, Order, OrderItem, Expense,
     DebtTransaction, DebtBalance, Harvest, RiceVariety, Commune,
-    Province, BankName, CartItem, Cart
+    Province, BankName, CartItem, Cart, EventRegistration
 )
 from .utils import generate_vietqr_url, get_expense_category, generate_standard_process
 class CategoryViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixins.DestroyModelMixin,
@@ -303,9 +307,12 @@ class EventViewSet(mixins.ListModelMixin, mixins.DestroyModelMixin, viewsets.Gen
     serializer_class = serializers.EventSerializer
     parser_classes = (MultiPartParser, JSONParser)
     pagination_class = paginators.EventPaginator
+    filter_backends = [DjangoFilterBackend,filters.SearchFilter]
+    filterset_fields = ['province','commune']
+    search_fields = ['title']
 
     def get_permissions(self):
-        if self.action in ['destroy', 'my_events', 'update', 'partial_update']:
+        if self.action in ['destroy', 'my_events', 'update', 'partial_update','participants','export-excel']:
             return [perms.IsEventOwnerAndVerified()]
         if self.action == 'create':
             return [perms.IsVerifiedCompany()]
@@ -327,7 +334,7 @@ class EventViewSet(mixins.ListModelMixin, mixins.DestroyModelMixin, viewsets.Gen
 
     @action(methods=['get'], detail=False, url_path='my-events')
     def my_events(self, request):
-        queryset = Event.objects.select_related('company').filter(company=request.user.company)
+        queryset = Event.objects.select_related('company').filter(company=request.user.company,active=True)
         page = self.paginate_queryset(queryset)
         if page is not None:
             serializer = self.get_serializer(page, many=True)
@@ -335,6 +342,72 @@ class EventViewSet(mixins.ListModelMixin, mixins.DestroyModelMixin, viewsets.Gen
         serializer = self.get_serializer(queryset, many=True)
         return Response(serializer.data, status=status.HTTP_200_OK)
 
+    @action(detail=True, methods=['get'], url_path='participants')
+    def participants(self, request, pk=None):
+        event = self.get_object()
+        registrations = EventRegistration.objects.filter(event=event).select_related('user')
+        page = self.paginate_queryset(registrations)
+        if page is not None:
+            serializer = serializers.ParticipantSerializer(page, many=True)
+            return self.get_paginated_response(serializer.data)
+        serializer = serializers.ParticipantSerializer(registrations, many=True)
+        return Response(serializer.data, status=status.HTTP_200_OK)
+
+    @action(detail=True, methods=['post'])
+    def join(self, request, pk=None):
+        event = self.get_object()
+        user = request.user.farmer
+        registration = EventRegistration.objects.filter(event=event, user=user).first()
+        if registration:
+            registration.delete()
+            return Response({'message': 'Đã hủy tham gia sự kiện', 'is_joined': False}, status=status.HTTP_200_OK)
+        else:
+            current_count = event.registrations.count()
+            if event.max_participants > 0 and current_count >= event.max_participants:
+                return Response({'detail': 'Sự kiện đã hết chỗ đăng ký!'}, status=status.HTTP_400_BAD_REQUEST)
+            EventRegistration.objects.create(event=event, user=user)
+            return Response({'message': 'Đăng ký tham gia thành công!', 'is_joined': True}, status=status.HTTP_200_OK)
+
+    @action(detail=True, methods=['get'], url_path='export-excel')
+    def export_excel(self, request, pk=None):
+        event = self.get_object()
+        registrations = EventRegistration.objects.filter(event=event).select_related(
+            'user', 'user__province', 'user__commune'
+        )
+        wb = openpyxl.Workbook()
+        ws = wb.active
+        ws.title = "Danh sách tham gia sự kiện"
+        headers = ['STT', 'Họ và tên', 'Xã', 'Tỉnh', 'Ngày đăng ký']
+        ws.append(headers)
+        for index, reg in enumerate(registrations, start=1):
+            farmer = getattr(reg.user, 'farmer', None)
+            name = "Khách"
+            commune_name = "Chưa cập nhật"
+            province_name = "Chưa cập nhật"
+            if farmer:
+                first = getattr(farmer, 'first_name', '').strip()
+                last = getattr(farmer, 'last_name', '').strip()
+                name = f"{first} {last}".strip() or "Khách"
+                if getattr(farmer, 'commune', None):
+                    commune_name = farmer.commune.name
+                if getattr(farmer, 'province', None):
+                    province_name = farmer.province.name
+            if getattr(reg, 'created_at', None):
+                local_dt = timezone.localtime(reg.created_at)
+                date_str = local_dt.strftime("%d/%m/%Y %H:%M")
+            else:
+                date_str = ""
+            ws.append([index, name, commune_name, province_name, date_str])
+        for col_cells in ws.columns:
+            length = max(len(str(cell.value) or "") for cell in col_cells)
+            ws.column_dimensions[get_column_letter(col_cells[0].column)].width = length + 2
+        response = HttpResponse(
+            content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+        )
+        response['Content-Disposition'] = f'attachment; filename=Danh_sach_nong_dan_EVT_{event.id}.xlsx'
+        wb.save(response)
+
+        return response
     def perform_destroy(self, instance):
         instance.active = False
         instance.save()

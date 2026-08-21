@@ -157,7 +157,6 @@ class Field(BaseModel):
 
 class CropSeason(BaseModel):
     STATUS_CHOICES = (
-        ('PREPARE','Chuẩn bị trước canh tác'),
         ('ONGOING', 'Đang canh tác'),
         ('COMPLETED', 'Đã thu hoạch'),
     )
@@ -354,11 +353,12 @@ class Event(BaseModel):
     company = models.ForeignKey(Company, on_delete=models.CASCADE)
     title = models.CharField(max_length=255)
     content = models.TextField()
+    image = CloudinaryField('image',null = True, blank = True)
     province = models.ForeignKey(Province, on_delete=models.CASCADE)
     commune = models.ForeignKey(Commune, on_delete=models.CASCADE)
     start_date = models.DateTimeField()
     end_date = models.DateTimeField()
-
+    max_participants = models.PositiveIntegerField(default=100)
     def __str__(self):
         return self.title
 
@@ -367,6 +367,12 @@ class Event(BaseModel):
         verbose_name_plural = 'Sự kiện'
 
 
+class EventRegistration(models.Model):
+    event = models.ForeignKey(Event, on_delete=models.CASCADE, related_name='registrations')
+    user = models.ForeignKey(Farmer, on_delete=models.CASCADE)
+    created_at = models.DateTimeField(auto_now_add=True)
+    class Meta:
+        unique_together = ('event', 'user')
 
 class Notification(BaseModel):
     user = models.ForeignKey(User, on_delete=models.CASCADE)

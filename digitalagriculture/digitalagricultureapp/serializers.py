@@ -5,7 +5,7 @@ from django.utils import timezone
 from rest_framework import serializers
 from .models import (User, Farmer, Company, Store, Province, Commune, RiceVariety, StandardProcess, Field, CropSeason,
                      DailyTask, Expense, Harvest, Category, Product, Order, OrderItem, Event, Notification, BankName,
-                     CartItem, Cart, DebtTransaction, DebtBalance
+                     CartItem, Cart, DebtTransaction, DebtBalance, EventRegistration
                      )
 
 
@@ -307,10 +307,85 @@ class OrderSerializer(serializers.ModelSerializer):
 
 
 class EventSerializer(serializers.ModelSerializer):
+
     class Meta:
         model = Event
         fields = '__all__'
         read_only_fields = ['company','active','created_at', 'updated_at']
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+
+        if instance.image:
+            data['image'] = instance.image.url
+        data['company_name'] = instance.company.first_name if instance.company else ''
+        data['province_name'] = instance.province.name if instance.province else ''
+        data['commune_name'] = instance.commune.name if instance.commune else ''
+        now = timezone.now()
+        if now < instance.start_date:
+            data['status'] = "SẮP DIỄN RA"
+        elif instance.start_date <= now <= instance.end_date:
+            data['status'] = "ĐANG DIỄN RA"
+        else:
+            data['status'] = "ĐÃ KẾT THÚC"
+
+        request = self.context.get('request')
+        if request and request.user.is_authenticated:
+            data['is_joined'] = EventRegistration.objects.filter(event=instance, user=request.user).exists()
+        else:
+            data['is_joined'] = False
+
+        count = instance.registrations.count()
+        data['participants_count'] = count
+        data['max_participants'] = instance.max_participants
+        data['is_full'] = (instance.max_participants > 0) and (count >= instance.max_participants)
+        return data
+
+
+class ParticipantSerializer(serializers.ModelSerializer):
+    name = serializers.SerializerMethodField()
+    location = serializers.SerializerMethodField()
+    date = serializers.DateTimeField(source='created_at',format="%d/%m/%Y %H:%M")
+    avatar = serializers.ImageField(source='user.farmer.avatar', read_only=True)
+    initials = serializers.SerializerMethodField()
+    class Meta:
+        model = EventRegistration
+        fields = ['id', 'name', 'location', 'date', 'avatar', 'initials']
+
+    def get_name(self, obj):
+        farmer = getattr(obj.user, 'farmer', None)
+        if not farmer:
+            return "Khách"
+
+        first_name = getattr(farmer, 'first_name', '').strip()
+        last_name = getattr(farmer, 'last_name', '').strip()
+        return f"{first_name} {last_name}".strip() or "Khách"
+
+    def get_location(self, obj):
+        farmer = getattr(obj.user, 'farmer', None)
+        if farmer and farmer.commune and farmer.province:
+            return f"{farmer.commune.name}, {farmer.province.name}"
+        return "Chưa cập nhật"
+
+    def get_initials(self, obj):
+        farmer = getattr(obj.user, 'farmer', None)
+        if not farmer:
+            return "NN"
+        first_name = getattr(farmer, 'first_name', '').strip()
+        last_name = getattr(farmer, 'last_name', '').strip()
+        full_name = f"{first_name} {last_name}".strip()
+        if not full_name:
+            return "NN"
+        parts = full_name.split()
+        if len(parts) >= 2:
+            return f"{parts[0][0]}{parts[-1][0]}".upper()
+        return full_name[:2].upper()
+
+    def get_date(self, obj):
+        if getattr(obj, 'created_at', None):
+            local_time = timezone.localtime(obj.created_at)
+            return local_time.strftime("%d/%m/%Y %H:%M")
+        return ""
 
 class BankSerializer(serializers.ModelSerializer):
     class Meta:
