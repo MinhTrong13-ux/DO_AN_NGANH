@@ -1,11 +1,13 @@
 import re
+from datetime import timedelta
 from decimal import Decimal, InvalidOperation
 import cloudinary
 import cloudinary.uploader
 import openpyxl
 from django.db import transaction
 from django.db.models import Q
-from django.db.models.aggregates import Sum
+from django.db.models.aggregates import Sum, Count
+from django.db.models.functions import TruncMonth
 from django.http import HttpResponse
 from django.utils import timezone
 from django_filters.rest_framework import DjangoFilterBackend
@@ -312,7 +314,7 @@ class EventViewSet(mixins.ListModelMixin, mixins.DestroyModelMixin, viewsets.Gen
     search_fields = ['title']
 
     def get_permissions(self):
-        if self.action in ['destroy', 'my_events', 'update', 'partial_update','participants','export-excel']:
+        if self.action in ['destroy', 'my_events', 'update', 'partial_update','participants','export-excel','dashboard']:
             return [perms.IsEventOwnerAndVerified()]
         if self.action == 'create':
             return [perms.IsVerifiedCompany()]
@@ -406,8 +408,53 @@ class EventViewSet(mixins.ListModelMixin, mixins.DestroyModelMixin, viewsets.Gen
         )
         response['Content-Disposition'] = f'attachment; filename=Danh_sach_nong_dan_EVT_{event.id}.xlsx'
         wb.save(response)
-
         return response
+
+    @action(detail=False, methods=['get'], url_path='dashboard')
+    def dashboard(self, request):
+        company = request.user.company
+        total_events = Event.objects.filter(company=company, active=True).count()
+        total_participants = EventRegistration.objects.filter(event__company=company,event__active=True).count()
+        top_event_obj = Event.objects.filter(company=company, active=True) \
+            .annotate(participant_count=Count('registrations')) \
+            .order_by('-participant_count').first()
+
+        top_event = None
+        if top_event_obj:
+            serializer_data = serializers.EventSerializer(top_event_obj, context={'request': request}).data
+            top_event = {
+                'id': serializer_data.get('id'),
+                'title': serializer_data.get('title'),
+                'participant_count': top_event_obj.participant_count,
+                'image': serializer_data.get('image'),
+            }
+        now = timezone.now()
+        six_months_ago = now - timedelta(days=6 * 30)
+        monthly_regs = EventRegistration.objects.filter(
+            event__company=company,
+            created_at__gte=six_months_ago
+        ).annotate(
+            month=TruncMonth('created_at')
+        ).values('month').annotate(
+            count=Count('id')
+        ).order_by('month')
+        chart_data = []
+        monthly_dict = {item['month'].strftime('%m/%Y'): item['count'] for item in monthly_regs if item['month']}
+        for i in range(5, -1, -1):
+            target_month = now - timedelta(days=i * 30)
+            month_key = target_month.strftime('%m/%Y')
+            chart_data.append({
+                'label': f"T{target_month.month}",
+                'value': monthly_dict.get(month_key, 0)
+            })
+
+        return Response({
+            'total_events': total_events,
+            'total_participants': total_participants,
+            'top_event': top_event,
+            'chart_data': chart_data
+        }, status=200)
+
     def perform_destroy(self, instance):
         instance.active = False
         instance.save()

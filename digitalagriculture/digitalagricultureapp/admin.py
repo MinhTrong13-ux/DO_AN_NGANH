@@ -6,7 +6,7 @@ from .models import (
     User, Farmer, Company, Store, Province, Commune,
     RiceVariety, StandardProcess, Field, CropSeason,
     DailyTask, Expense, Harvest, Category, Product,
-    Order, OrderItem, Event, Notification, BankName, Cart, CartItem, DebtBalance, DebtTransaction
+    Order, OrderItem, Event, Notification, BankName, Cart, CartItem, DebtBalance, DebtTransaction, EventRegistration
 )
 from unfold.admin import ModelAdmin, TabularInline
 from unfold.sites import UnfoldAdminSite
@@ -339,3 +339,4 @@ admin_site.register(Cart, CartAdmin)
 admin_site.register(CartItem)
 admin_site.register(DebtBalance, DebtBalanceAdmin)
 admin_site.register(DebtTransaction)
+admin_site.register(EventRegistration)

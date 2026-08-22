@@ -307,15 +307,12 @@ class OrderSerializer(serializers.ModelSerializer):
 
 
 class EventSerializer(serializers.ModelSerializer):
-
     class Meta:
         model = Event
         fields = '__all__'
         read_only_fields = ['company','active','created_at', 'updated_at']
-
     def to_representation(self, instance):
         data = super().to_representation(instance)
-
         if instance.image:
             data['image'] = instance.image.url
         data['company_name'] = instance.company.first_name if instance.company else ''
