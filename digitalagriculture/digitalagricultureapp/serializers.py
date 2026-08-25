@@ -299,11 +299,40 @@ class OrderItemSerializer(serializers.ModelSerializer):
 
 
 class OrderSerializer(serializers.ModelSerializer):
+    customer_name = serializers.SerializerMethodField()
+    customer_phone = serializers.ReadOnlyField(source='farmer.phone')
     items = OrderItemSerializer(many=True, read_only=True, source='orderitem_set')
+    date = serializers.DateTimeField(source='created_at', format="%d/%m/%Y %H:%M")
     class Meta:
         model = Order
         fields = '__all__'
-        read_only_fields = ['created_at', 'updated_at']
+        read_only_fields = ['created_at', 'updated_at','customer_name','customer_phone','items']
+
+    def get_customer_name(self, obj):
+        farmer = getattr(obj.farmer, 'farmer', None)
+        if not farmer:
+            return "Khách"
+        first_name = getattr(farmer, 'first_name', '').strip()
+        last_name = getattr(farmer, 'last_name', '').strip()
+        return f"{first_name} {last_name}".strip() or "Khách"
+
+    def get_date(self, obj):
+        if getattr(obj, 'created_at', None):
+            local_time = timezone.localtime(obj.created_at)
+            return local_time.strftime("%d/%m/%Y %H:%M")
+        return ""
+
+
+class OrderStatusUpdateSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Order
+        fields = ['status']
+    def validate_status(self, value):
+        if self.instance.status == 'completed' and value != 'completed':
+            raise serializers.ValidationError("Không thể thay đổi trạng thái khi đơn hàng đã hoàn thành.")
+        if self.instance.status == 'cancelled' and value != 'cancelled':
+            raise serializers.ValidationError("Đơn hàng đã hủy không thể khôi phục trạng thái.")
+        return value
 
 
 class EventSerializer(serializers.ModelSerializer):

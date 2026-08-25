@@ -12,7 +12,7 @@ from django.http import HttpResponse
 from django.utils import timezone
 from django_filters.rest_framework import DjangoFilterBackend
 from openpyxl.utils import get_column_letter
-from rest_framework import viewsets, permissions, status, mixins, filters
+from rest_framework import viewsets, permissions, status, mixins, filters, pagination
 from rest_framework.decorators import action
 from rest_framework.exceptions import ValidationError
 from rest_framework.parsers import MultiPartParser, JSONParser
@@ -291,7 +291,8 @@ class ProductViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixins.De
 
     @action(methods=['get'], detail=False, url_path='my-products')
     def my_products(self, request):
-        queryset = Product.objects.select_related('store').filter(store=request.user.store)
+        queryset = Product.objects.select_related('store').filter(store=request.user.store,active = True)
+        queryset = self.filter_queryset(queryset)
         page = self.paginate_queryset(queryset)
         if page is not None:
             serializer = self.get_serializer(page, many=True)
@@ -464,12 +465,17 @@ class OrderViewSet(mixins.ListModelMixin, mixins.DestroyModelMixin, viewsets.Gen
     queryset = Order.objects.filter(active=True)
     serializer_class = serializers.OrderSerializer
     parser_classes = (MultiPartParser, JSONParser)
+    pagination_class = paginators.OrderPaginator
+    filter_backends = (filters.SearchFilter,)
+    search_fields = ('id','farmer__phone')
 
     def get_permissions(self):
         if self.action in ['create']:
             return [perms.IsFarmer()]
         if self.action == 'destroy':
             return [permissions.IsAdminUser()]
+        if self.action == 'change_status':
+            return [perms.IsProductOwnerAndVerified()]
         return [permissions.IsAuthenticated()]
 
     def get_queryset(self):
@@ -477,10 +483,15 @@ class OrderViewSet(mixins.ListModelMixin, mixins.DestroyModelMixin, viewsets.Gen
         if not user.is_authenticated:
             return Order.objects.none()
         if hasattr(user, 'farmer'):
-            return Order.objects.filter(farmer=user.farmer, active=True)
-        if hasattr(user, 'store'):
-            return Order.objects.filter(store=user.store, active=True)
-        return Order.objects.none()
+            queryset = Order.objects.filter(farmer=user.farmer, active=True)
+        elif hasattr(user, 'store'):
+            queryset = Order.objects.filter(store=user.store, active=True)
+        else:
+            return Order.objects.none()
+        status_param = self.request.query_params.get('status', None)
+        if status_param:
+            queryset = queryset.filter(status=status_param)
+        return queryset.order_by('-id')
 
     def create(self, request, *args, **kwargs):
         data = request.data
@@ -642,6 +653,14 @@ class OrderViewSet(mixins.ListModelMixin, mixins.DestroyModelMixin, viewsets.Gen
         return Response({'success': True, 'message': 'Đã trả hàng, hoàn kho và cập nhật chi phí/công nợ thành công.'})
 
 
+    @action(methods=['patch'], detail=True, url_path='change-status')
+    def change_status(self, request, pk=None):
+        order = self.get_object()
+        serializer = serializers.OrderStatusUpdateSerializer(order, data=request.data, partial=True)
+        if serializer.is_valid(raise_exception=True):
+            serializer.save()
+            return Response({"message": "Cập nhật thành công"}, status=status.HTTP_200_OK)
+
 class CartItemViewSet(mixins.ListModelMixin, mixins.CreateModelMixin, mixins.UpdateModelMixin, mixins.DestroyModelMixin,
                       viewsets.GenericViewSet):
     serializer_class = serializers.CartItemSerializer
@@ -775,50 +794,29 @@ class HarvestViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixins.De
         instance.save()
 
 
-class RiceVarietyViewSet(viewsets.ModelViewSet):
+class RiceVarietyViewSet(viewsets.ReadOnlyModelViewSet):
     queryset = RiceVariety.objects.all()
     serializer_class = serializers.RiceVarietySerializer
+    permission_classes = [permissions.IsAuthenticated]
 
-    def get_permissions(self):
-        if self.action == 'destroy':
-            return [permissions.IsAdminUser()]
-        return [permissions.IsAuthenticated()]
-
-    def perform_create(self, serializer):
-        rice_variety = serializer.save()
-        generate_standard_process(rice_variety)
-
-    def perform_destroy(self, instance):
-        instance.active = False
-        instance.save()
-
-
-class StandardProcessViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixins.UpdateModelMixin,
-                             viewsets.GenericViewSet):
+class StandardProcessViewSet(viewsets.ReadOnlyModelViewSet):
     queryset = StandardProcess.objects.all().order_by('day_age')
     serializer_class = serializers.StandardProcessSerializer
     filterset_fields = ['rice_variety']
+    permission_classes = [permissions.IsAuthenticated]
 
 
-class ProvinceViewSet(viewsets.ModelViewSet):
+
+class ProvinceViewSet(viewsets.ReadOnlyModelViewSet):
     queryset = Province.objects.all()
     serializer_class = serializers.ProvinceSerializer
-
-    def get_permissions(self):
-        if self.action in ['list', 'retrieve']:
-            return [permissions.AllowAny()]
-        return [permissions.IsAdminUser()]
+    permission_classes = [permissions.AllowAny]
 
 
-class CommuneViewSet(viewsets.ModelViewSet):
+class CommuneViewSet(viewsets.ReadOnlyModelViewSet):
     queryset = Commune.objects.all()
     serializer_class = serializers.CommuneSerializer
-
-    def get_permissions(self):
-        if self.action in ['list', 'retrieve']:
-            return [permissions.AllowAny()]
-        return [permissions.IsAdminUser()]
-
+    permission_classes = [permissions.AllowAny]
     def get_queryset(self):
         queryset = super().get_queryset()
         province_id = self.request.query_params.get('province_id')

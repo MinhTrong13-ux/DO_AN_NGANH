@@ -7,3 +7,6 @@ class ProductPaginator(pagination.PageNumberPagination):
 
 class EventPaginator(pagination.PageNumberPagination):
     page_size = 5
+
+class OrderPaginator(pagination.PageNumberPagination):
+    page_size = 5
