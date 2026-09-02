@@ -426,8 +426,9 @@ class CartItemSerializer(serializers.ModelSerializer):
     def to_representation(self, instance):
         data = super().to_representation(instance)
         if instance.product.image:
-            data['image'] = instance.product.image
+            data['image'] = instance.product.image.url
         data['subtotal'] = instance.product.price * instance.quantity
+        return data
 
 class CartSerializer(serializers.ModelSerializer):
     items = CartItemSerializer(many=True, read_only=True)

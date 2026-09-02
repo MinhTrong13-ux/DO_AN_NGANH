@@ -130,13 +130,12 @@ class FieldViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixins.Dest
         field = s.save(farmer=request.user.farmer)
         return Response(self.get_serializer(field).data, status=status.HTTP_201_CREATED)
 
-    def update(self, request, *args, **kwargs):
-        field = self.get_object()
-        is_partial = kwargs.pop('partial', False) or request.method == 'PATCH'
-        s = self.get_serializer(field, data=request.data, partial=is_partial)
-        s.is_valid(raise_exception=True)
-        field_update = s.save(farmer=request.user.farmer)
-        return Response(self.get_serializer(field_update).data, status=status.HTTP_200_OK)
+    def partial_update(self, request, *args, **kwargs):
+        instance = self.get_object()
+        serializer = self.get_serializer(instance, data=request.data, partial=True)
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+        return Response(serializer.data, status=status.HTTP_200_OK)
 
     def perform_destroy(self, instance):
         if instance.image:
@@ -678,6 +677,7 @@ class CartItemViewSet(mixins.ListModelMixin, mixins.CreateModelMixin, mixins.Upd
         if hasattr(user, 'farmer'):
             return CartItem.objects.filter(cart__farmer=user.farmer).select_related('product', 'product__store')
         return CartItem.objects.none()
+
     def create(self, request, *args, **kwargs):
         user = request.user
         cart, _ = Cart.objects.get_or_create(farmer=user.farmer)
@@ -686,7 +686,6 @@ class CartItemViewSet(mixins.ListModelMixin, mixins.CreateModelMixin, mixins.Upd
             quantity = int(request.data.get('quantity', 1))
         except ValueError:
             return Response({"error": "Số lượng không hợp lệ."}, status=status.HTTP_400_BAD_REQUEST)
-
         if not product_id:
             return Response({"error": "Vui lòng cung cấp product_id."}, status=status.HTTP_400_BAD_REQUEST)
         try:
@@ -699,16 +698,14 @@ class CartItemViewSet(mixins.ListModelMixin, mixins.CreateModelMixin, mixins.Upd
         cart_item = CartItem.objects.filter(cart=cart, product=product).first()
         if cart_item:
             if product.stock < (cart_item.quantity + quantity):
-                return Response({
-                    "error": f"Trong giỏ đã có {cart_item.quantity}. Kho chỉ còn {product.stock}, không đủ để thêm {quantity}."
-                }, status=status.HTTP_400_BAD_REQUEST)
+                return Response(...)
             cart_item.quantity += quantity
             cart_item.save()
-            serializer = self.get_serializer(cart_item)
+            serializer = serializers.CartItemSerializer(cart_item)
             return Response(serializer.data, status=status.HTTP_200_OK)
         else:
             cart_item = CartItem.objects.create(cart=cart, product=product, quantity=quantity)
-            serializer = self.get_serializer(cart_item)
+            serializer = serializers.CartItemSerializer(cart_item)
             return Response(serializer.data, status=status.HTTP_201_CREATED)
 
     def update(self, request, *args, **kwargs):
