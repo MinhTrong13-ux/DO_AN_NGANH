@@ -35,7 +35,6 @@ def generate_standard_process(rice_variety):
     T = rice_variety.growth_days
     if not T or T < 85:
         T = 90
-
     processes = [
         {
             "day_age": -5,
@@ -93,13 +92,13 @@ def generate_standard_process(rice_variety):
             "description": "Tiến hành thu hoạch lúa."
         },
     ]
-    process_instances = [
-        StandardProcess(
+    process_instances = []
+    for item in processes:
+        obj = StandardProcess(
             rice_variety=rice_variety,
             day_age=item["day_age"],
             title=item["title"],
             description=item["description"]
         )
-        for item in processes
-    ]
+        process_instances.append(obj)
     StandardProcess.objects.bulk_create(process_instances)

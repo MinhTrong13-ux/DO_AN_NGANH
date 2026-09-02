@@ -1,12 +1,11 @@
 from django.contrib import admin
 from django.db.models import Sum, Count
 from rest_framework.utils import json
-
 from .models import (
     User, Farmer, Company, Store, Province, Commune,
     RiceVariety, StandardProcess, Field, CropSeason,
     DailyTask, Expense, Harvest, Category, Product,
-    Order, OrderItem, Event, Notification, BankName, Cart, CartItem, DebtBalance, DebtTransaction, EventRegistration
+    Order, OrderItem, Event, BankName, Cart, CartItem, DebtBalance, DebtTransaction, EventRegistration
 )
 from unfold.admin import ModelAdmin, TabularInline
 from unfold.sites import UnfoldAdminSite
@@ -24,15 +23,12 @@ class DigitalAgricultureAdminSite(UnfoldAdminSite):
         total_companies = Company.objects.count()
         total_revenue = Order.objects.filter(
             status__in=['confirmed', 'completed']).aggregate(Sum('total'))['total__sum'] or 0
-
         orders_by_status = Order.objects.values('status').annotate(count=Count('id'))
         order_status_labels = [item['status'].upper() for item in orders_by_status]
         order_status_data = [item['count'] for item in orders_by_status]
-
         farmers_by_province = Farmer.objects.values('province__name').annotate(count=Count('id')).order_by('-count')[:5]
         province_labels = [item['province__name'] or 'Chưa rõ' for item in farmers_by_province]
         province_data = [item['count'] for item in farmers_by_province]
-
         products_by_category = Product.objects.values('category__name').annotate(count=Count('id'))
         category_labels = [item['category__name'] or 'Khác' for item in products_by_category]
         category_data = [item['count'] for item in products_by_category]
@@ -52,9 +48,7 @@ class DigitalAgricultureAdminSite(UnfoldAdminSite):
         })
         return super().index(request, extra_context=extra_context)
 
-
 admin_site = DigitalAgricultureAdminSite("myagriculture")
-
 
 @admin.action(description='Duyệt tài khoản')
 def verify_accounts(modeladmin, request, queryset):
@@ -83,7 +77,6 @@ def hide_posts(modeladmin, request, queryset):
 def order_cancel(modeladmin, request, queryset):
     updated = queryset.update(status = 'cancelled')
     modeladmin.message_user(request,f'Đã hủy {updated} đơn hàng')
-
 
 class UserAdmin(ModelAdmin):
     list_display = ('phone', 'email', 'first_name', 'last_name', 'get_active_status', 'is_staff', 'get_user_type')
@@ -217,16 +210,14 @@ class FieldAdmin(ModelAdmin):
     list_display = ('field_name', 'farmer', 'area', 'unit', 'province')
     search_fields = ('field_name', 'farmer__phone', 'farmer__first_name')
     list_filter = ('unit', 'province')
-
     def get_queryset(self, request):
         return super().get_queryset(request).select_related('farmer', 'province')
 
 
 class CropSeasonAdmin(ModelAdmin):
-    list_display = ('name', 'rice_variety', 'sowing_days', 'expected_harvest', 'status', 'active')
-    search_fields = ('name', 'field__field_name', 'rice_variety__name')
+    list_display = ('rice_variety', 'sowing_days', 'expected_harvest', 'status', 'active')
+    search_fields = ('field__field_name', 'rice_variety__name')
     list_filter = ('status', 'rice_variety')
-
     def get_queryset(self, request):
         return super().get_queryset(request).select_related('field', 'rice_variety')
 
@@ -270,14 +261,6 @@ class EventAdmin(ModelAdmin):
     def get_active_status(self, obj):
         return obj.active
 
-
-class NotificationAdmin(ModelAdmin):
-    list_display = ('user', 'title', 'is_read', 'created_at')
-    search_fields = ('user__phone', 'title')
-    list_filter = ('is_read',)
-
-    def get_queryset(self, request):
-        return super().get_queryset(request).select_related('user')
 
 
 class DailyTaskAdmin(ModelAdmin):
@@ -330,7 +313,6 @@ admin_site.register(CropSeason, CropSeasonAdmin)
 admin_site.register(Product, ProductAdmin)
 admin_site.register(Order, OrderAdmin)
 admin_site.register(Event, EventAdmin)
-admin_site.register(Notification, NotificationAdmin)
 admin_site.register(DailyTask, DailyTaskAdmin)
 admin_site.register(Expense, ExpenseAdmin)
 admin_site.register(Harvest, HarvestAdmin)

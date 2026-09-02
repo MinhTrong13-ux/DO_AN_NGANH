@@ -41,6 +41,7 @@ class BaseModel(models.Model):
     class Meta:
         abstract = True
 
+#address
 class Province(models.Model):
     name = models.CharField(max_length=100)
     def __str__(self):
@@ -48,7 +49,6 @@ class Province(models.Model):
     class Meta:
         verbose_name = 'Tỉnh'
         verbose_name_plural = 'Tỉnh'
-
 
 class Commune(models.Model):
     province = models.ForeignKey(Province, on_delete=models.CASCADE)
@@ -59,7 +59,7 @@ class Commune(models.Model):
         verbose_name = 'Xã'
         verbose_name_plural = 'Xã'
 
-
+#User
 class User(AbstractUser):
     username = None
     phone = models.CharField(max_length=11, unique=True)
@@ -79,7 +79,6 @@ class Farmer(User):
         verbose_name = 'Nông dân'
         verbose_name_plural = 'Nông dân'
 
-
 class Company(User):
     tax_code = models.CharField(max_length=50,unique=True,null=True,blank=True)
     is_verified = models.BooleanField(default=False)
@@ -88,11 +87,9 @@ class Company(User):
         verbose_name = 'Doanh nghiệp'
         verbose_name_plural = 'Doanh nghiệp'
 
-
 class BankName(BaseModel):
     code = models.CharField(max_length=10, unique=True)
     bank_name = models.CharField(max_length=100)
-
     class Meta:
         verbose_name = 'Ngân hàng'
         verbose_name_plural = 'Ngân hàng'
@@ -110,6 +107,7 @@ class Store(User):
         verbose_name = 'Cửa hàng'
         verbose_name_plural = 'Cửa hàng'
 
+
 class RiceVariety(models.Model):
     name = models.CharField(max_length=100)
     growth_days = models.IntegerField()
@@ -120,8 +118,6 @@ class RiceVariety(models.Model):
         verbose_name = 'Giống lúa'
         verbose_name_plural = 'Giống lúa'
 
-
-
 class StandardProcess(models.Model):
     rice_variety = models.ForeignKey(RiceVariety, on_delete=models.CASCADE)
     day_age = models.IntegerField()
@@ -129,7 +125,6 @@ class StandardProcess(models.Model):
     description = models.TextField(blank=True)
     def __str__(self):
         return self.title
-
     class Meta:
         verbose_name = 'Quy trình chuẩn'
         verbose_name_plural = 'Quy trình chuẩn'
@@ -149,7 +144,6 @@ class Field(BaseModel):
     province = models.ForeignKey(Province, on_delete=models.SET_NULL, null=True)
     commune = models.ForeignKey(Commune, on_delete=models.SET_NULL, null=True)
     address_detail = models.TextField()
-
     class Meta:
         verbose_name = 'Ruộng'
         verbose_name_plural = 'Ruộng'
@@ -165,12 +159,6 @@ class CropSeason(BaseModel):
     sowing_days = models.DateField()
     expected_harvest = models.DateField()
     status = models.CharField(max_length=10, choices=STATUS_CHOICES,default='ONGOING')
-    @property
-    def name(self):
-        month_year = self.sowing_days.strftime("%m/%Y")
-        field_obj = getattr(self, 'field', None)
-        field_name = field_obj.field_name if field_obj else "Chưa có tên"
-        return f"Vụ {month_year} - {field_name}"
     def __str__(self):
         return self.name
     class Meta:
@@ -374,12 +362,3 @@ class EventRegistration(models.Model):
     class Meta:
         unique_together = ('event', 'user')
 
-class Notification(BaseModel):
-    user = models.ForeignKey(User, on_delete=models.CASCADE)
-    title = models.CharField(max_length=255)
-    message = models.TextField()
-    is_read = models.BooleanField(default=False)
-
-    class Meta:
-        verbose_name = 'Thông báo'
-        verbose_name_plural = 'Thông báo'

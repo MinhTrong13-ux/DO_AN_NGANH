@@ -4,7 +4,7 @@ from django.db.models import Sum
 from django.utils import timezone
 from rest_framework import serializers
 from .models import (User, Farmer, Company, Store, Province, Commune, RiceVariety, StandardProcess, Field, CropSeason,
-                     DailyTask, Expense, Harvest, Category, Product, Order, OrderItem, Event, Notification, BankName,
+                     DailyTask, Expense, Harvest, Category, Product, Order, OrderItem, Event, BankName,
                      CartItem, Cart, DebtTransaction, DebtBalance, EventRegistration
                      )
 
@@ -89,6 +89,11 @@ class StoreSerializer(BaseUserSerializer):
         model = Store
         fields = BaseUserSerializer.Meta.fields + ['tax_code', 'is_verified', 'description','bank','bank_account_no','bank_account_name']
         read_only_fields = ['is_verified']
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        if instance.bank:
+            data['bank'] = instance.bank.bank_name
+        return data
 
 
 class RiceVarietySerializer(serializers.ModelSerializer):
@@ -122,7 +127,7 @@ class HarvestSerializer(serializers.ModelSerializer):
         fields = '__all__'
         read_only_fields = ['created_at', 'updated_at','active','total_income', 'total_cost', 'profit','cost_breakdown']
 
-    def _harvest_financials(self, validated_data, instance=None):
+    def harvest_financials(self, validated_data, instance=None):
         crop_season = validated_data.get('crop_season', instance.crop_season if instance else None)
         yield_kg = validated_data.get('yield_kg', instance.yield_kg if instance else Decimal('0.00'))
         selling_price = validated_data.get('selling_price', instance.selling_price if instance else Decimal('0.00'))
@@ -130,14 +135,13 @@ class HarvestSerializer(serializers.ModelSerializer):
         total_cost = total_expense if total_expense is not None else Decimal('0.00')
         total_income = yield_kg * selling_price
         profit = total_income - total_cost
-
         validated_data['total_cost'] = total_cost
         validated_data['total_income'] = total_income
         validated_data['profit'] = profit
         return validated_data
 
     def create(self, validated_data):
-        validated_data = self._harvest_financials(validated_data)
+        validated_data = self.harvest_financials(validated_data)
         harvest= super().create(validated_data)
         crop_season = harvest.crop_season
         crop_season.status = 'COMPLETED'
@@ -145,14 +149,13 @@ class HarvestSerializer(serializers.ModelSerializer):
         return harvest
 
     def update(self, instance, validated_data):
-        validated_data = self._harvest_financials(validated_data, instance)
+        validated_data = self.harvest_financials(validated_data, instance)
         return super().update(instance, validated_data)
 
     def get_cost_breakdown(self, obj):
         expenses = Expense.objects.filter(crop_season=obj.crop_season)
         aggregated_costs = expenses.values('category').annotate(total=Sum('amount'))
         breakdown = {item['category']: item['total'] for item in aggregated_costs}
-
         return {
             'fertilizer': breakdown.get('FERTILIZER', Decimal('0.00')),
             'pesticide': breakdown.get('PESTICIDE', Decimal('0.00')),
@@ -164,17 +167,12 @@ class HarvestSerializer(serializers.ModelSerializer):
 
 class CropSeasonSerializer(serializers.ModelSerializer):
     harvest = HarvestSerializer(read_only=True)
-    total_expenses = serializers.SerializerMethodField()
     name = serializers.CharField(read_only=True)
     field_id = serializers.IntegerField(source='field.id', read_only=True)
     class Meta:
         model = CropSeason
         fields = '__all__'
         read_only_fields = ['name','expected_harvest', 'created_at', 'updated_at']
-
-    def get_total_expenses(self, obj):
-        total = obj.expense_set.aggregate(total=Sum('amount'))['total']
-        return float(total) if total is not None else 0.0
 
     def to_representation(self, instance):
         data = super().to_representation(instance)
@@ -186,6 +184,13 @@ class CropSeasonSerializer(serializers.ModelSerializer):
                 'id': instance.rice_variety.id,
                 'name': getattr(instance.rice_variety, 'name', '')
             }
+        if instance.sowing_days:
+            month_year = instance.sowing_days.strftime("%m/%Y")
+        else:
+            month_year = "Chưa rõ"
+        field_obj = getattr(instance, 'field', None)
+        field_name = field_obj.field_name if field_obj else "Chưa có tên"
+        data['name'] = f"Vụ {month_year} - {field_name}"
 
         if hasattr(instance, 'dailytask_set'):
             tasks = instance.dailytask_set.all()
@@ -194,6 +199,9 @@ class CropSeasonSerializer(serializers.ModelSerializer):
         if hasattr(instance, 'harvest_set') and instance.harvest_set.exists():
             harvest = instance.harvest_set.first()
             data['harvest'] = HarvestSerializer(harvest).data
+
+        total = instance.expense_set.aggregate(total=Sum('amount', default=0))['total']
+        data['total_expenses'] = float(total)
         return data
 
     def create(self, validated_data):
@@ -236,7 +244,7 @@ class DailyTaskSerializer(serializers.ModelSerializer):
         model = DailyTask
         fields = '__all__'
         read_only_fields = ['work_date', 'actual_date']
-    def _handle_task_(self, validated_data, instance=None):
+    def handle_task(self, validated_data, instance=None):
         crop_season = validated_data.get('crop_season', instance.crop_season if instance else None)
         standard_process = validated_data.get('standard_process', instance.standard_process if instance else None)
         status = validated_data.get('status', instance.status if instance else 'PENDING')
@@ -250,11 +258,11 @@ class DailyTaskSerializer(serializers.ModelSerializer):
         return validated_data
 
     def create(self, validated_data):
-        validated_data = self._handle_task_(validated_data)
+        validated_data = self.handle_task(validated_data)
         return super().create(validated_data)
 
     def update(self, instance, validated_data):
-        validated_data = self._handle_task_(validated_data, instance)
+        validated_data = self.handle_task(validated_data, instance)
         return super().update(instance, validated_data)
 
 
@@ -287,41 +295,42 @@ class ProductSerializer(serializers.ModelSerializer):
 
 class OrderItemSerializer(serializers.ModelSerializer):
     product_name = serializers.ReadOnlyField(source='product.name')
-    product_image = serializers.SerializerMethodField()
     class Meta:
         model = OrderItem
         fields = '__all__'
-
-    def get_product_image(self, obj):
-        if obj.product and obj.product.image:
-            return obj.product.image.url
-        return None
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        if instance.product.image:
+            data['image'] = instance.product.image.url
+        return data
 
 
 class OrderSerializer(serializers.ModelSerializer):
-    customer_name = serializers.SerializerMethodField()
     customer_phone = serializers.ReadOnlyField(source='farmer.phone')
     items = OrderItemSerializer(many=True, read_only=True, source='orderitem_set')
-    date = serializers.DateTimeField(source='created_at', format="%d/%m/%Y %H:%M")
     class Meta:
         model = Order
         fields = '__all__'
         read_only_fields = ['created_at', 'updated_at','customer_name','customer_phone','items']
 
-    def get_customer_name(self, obj):
-        farmer = getattr(obj.farmer, 'farmer', None)
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        farmer = getattr(instance.farmer, 'farmer', None)
         if not farmer:
             return "Khách"
         first_name = getattr(farmer, 'first_name', '').strip()
         last_name = getattr(farmer, 'last_name', '').strip()
-        return f"{first_name} {last_name}".strip() or "Khách"
+        full_name = f"{first_name} {last_name}".strip()
+        data['customer_name'] = full_name
 
-    def get_date(self, obj):
-        if getattr(obj, 'created_at', None):
-            local_time = timezone.localtime(obj.created_at)
-            return local_time.strftime("%d/%m/%Y %H:%M")
-        return ""
-
+        created_at = getattr(instance, 'created_at', None)
+        if created_at:
+            if timezone.is_aware(created_at):
+                created_at = timezone.localtime(created_at)
+            data['date'] = created_at.strftime("%d/%m/%Y %H:%M")
+        else:
+            data['date'] = ""
+        return data
 
 class OrderStatusUpdateSerializer(serializers.ModelSerializer):
     class Meta:
@@ -369,49 +378,35 @@ class EventSerializer(serializers.ModelSerializer):
 
 
 class ParticipantSerializer(serializers.ModelSerializer):
-    name = serializers.SerializerMethodField()
-    location = serializers.SerializerMethodField()
-    date = serializers.DateTimeField(source='created_at',format="%d/%m/%Y %H:%M")
     avatar = serializers.ImageField(source='user.farmer.avatar', read_only=True)
-    initials = serializers.SerializerMethodField()
     class Meta:
         model = EventRegistration
-        fields = ['id', 'name', 'location', 'date', 'avatar', 'initials']
+        fields = ['id', 'avatar']
 
-    def get_name(self, obj):
-        farmer = getattr(obj.user, 'farmer', None)
-        if not farmer:
-            return "Khách"
-
-        first_name = getattr(farmer, 'first_name', '').strip()
-        last_name = getattr(farmer, 'last_name', '').strip()
-        return f"{first_name} {last_name}".strip() or "Khách"
-
-    def get_location(self, obj):
-        farmer = getattr(obj.user, 'farmer', None)
-        if farmer and farmer.commune and farmer.province:
-            return f"{farmer.commune.name}, {farmer.province.name}"
-        return "Chưa cập nhật"
-
-    def get_initials(self, obj):
-        farmer = getattr(obj.user, 'farmer', None)
-        if not farmer:
-            return "NN"
-        first_name = getattr(farmer, 'first_name', '').strip()
-        last_name = getattr(farmer, 'last_name', '').strip()
-        full_name = f"{first_name} {last_name}".strip()
-        if not full_name:
-            return "NN"
-        parts = full_name.split()
-        if len(parts) >= 2:
-            return f"{parts[0][0]}{parts[-1][0]}".upper()
-        return full_name[:2].upper()
-
-    def get_date(self, obj):
-        if getattr(obj, 'created_at', None):
-            local_time = timezone.localtime(obj.created_at)
-            return local_time.strftime("%d/%m/%Y %H:%M")
-        return ""
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        user = getattr(instance, 'user', None)
+        farmer = getattr(user, 'farmer', None) if user else None
+        if farmer:
+            first_name = getattr(farmer, 'first_name', '').strip()
+            last_name = getattr(farmer, 'last_name', '').strip()
+            full_name = f"{first_name} {last_name}".strip()
+        else:
+            full_name = ""
+        data['name'] = full_name if full_name else "Khách"
+        #Xử lý Địa điểm
+        if farmer and getattr(farmer, 'commune', None) and getattr(farmer, 'province', None):
+            data['location'] = f"{farmer.commune.name}, {farmer.province.name}"
+        else:
+            data['location'] = "Chưa cập nhật"
+        created_at = getattr(instance, 'created_at', None)
+        if created_at:
+            if timezone.is_aware(created_at):
+                created_at = timezone.localtime(created_at)
+            data['date'] = created_at.strftime("%d/%m/%Y %H:%M")
+        else:
+            data['date'] = ""
+        return data
 
 class BankSerializer(serializers.ModelSerializer):
     class Meta:
@@ -421,32 +416,35 @@ class BankSerializer(serializers.ModelSerializer):
 class CartItemSerializer(serializers.ModelSerializer):
     product_name = serializers.ReadOnlyField(source='product.name')
     product_price = serializers.ReadOnlyField(source='product.price')
-    product_image = serializers.SerializerMethodField()
     store_id = serializers.IntegerField(source='product.store.id', read_only=True)
     store_name = serializers.CharField(source='product.store.first_name', read_only=True)
-    subtotal = serializers.SerializerMethodField()
     class Meta:
         model = CartItem
-        fields = ['id', 'product', 'product_name', 'product_price', 'product_image', 'quantity', 'subtotal', 'store_id', 'store_name']
+        fields = ['id', 'product', 'product_name', 'product_price', 'quantity', 'store_id', 'store_name']
         read_only_fields = ['created_at', 'updated_at']
-    def get_product_image(self, obj):
-        if obj.product.image:
-            return obj.product.image.url
-        return None
-    def get_subtotal(self, obj):
-        return obj.product.price * obj.quantity
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        if instance.product.image:
+            data['image'] = instance.product.image
+        data['subtotal'] = instance.product.price * instance.quantity
 
 class CartSerializer(serializers.ModelSerializer):
     items = CartItemSerializer(many=True, read_only=True)
-    total_price = serializers.SerializerMethodField()
-    total_items = serializers.SerializerMethodField()
     class Meta:
         model = Cart
-        fields = ['id', 'items', 'total_price', 'total_items']
-    def get_total_price(self, obj):
-        return sum(item.product.price * item.quantity for item in obj.items.all())
-    def get_total_items(self, obj):
-        return sum(item.quantity for item in obj.items.all())
+        fields = ['id', 'items']
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        total_price = 0
+        for item in instance.items.all():
+            total_price += item.product.price * item.quantity
+        data['total_price'] = total_price
+        total_items = 0
+        for item in instance.items.all():
+            total_items += item.quantity
+        data['total_items'] = total_items
+        return data
 
 class AddToCartSerializer(serializers.Serializer):
     product_id = serializers.IntegerField()
@@ -461,13 +459,64 @@ class DebtTransactionSerializer(serializers.ModelSerializer):
 
 
 class DebtBalanceSerializer(serializers.ModelSerializer):
-    store_name = serializers.CharField(source='store.first_name', read_only=True)
     class Meta:
         model = DebtBalance
-        fields = ['id', 'store_name', 'total_amount']
+        fields = ['id', 'total_amount']
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        store = getattr(instance, 'store', None)
+        if store:
+            first_name = getattr(store, 'first_name', '').strip()
+            last_name = getattr(store, 'last_name', '').strip()
+            full_name = f"{first_name} {last_name}".strip()
+        else:
+            full_name = ""
+        data['store_name'] = full_name
 
-class NotificationSerializer(serializers.ModelSerializer):
-    class Meta:
-        model = Notification
-        fields = '__all__'
-        read_only_fields = ['created_at', 'updated_at','active']
+        farmer = getattr(instance, 'farmer', None)
+        if store:
+            first_name = getattr(farmer, 'first_name', '').strip()
+            last_name = getattr(farmer, 'last_name', '').strip()
+            full_name_farmer = f"{first_name} {last_name}".strip()
+        else:
+            full_name_farmer = ""
+        data['farmer_name'] = full_name_farmer
+        return data
+
+
+class StoreDashboardSerializer(serializers.Serializer):
+    def to_representation(self, instance):
+        request = self.context.get('request')
+        best_selling_products = []
+        for item in instance.get('best_selling_products', []):
+            image_url = None
+            raw_image = item.get('product__image')
+            if raw_image:
+                if isinstance(raw_image, str) and raw_image.startswith('http'):
+                    image_url = raw_image
+                else:
+                    try:
+                        dummy_product = Product(image=raw_image)
+                        image_url = dummy_product.image.url
+                    except Exception:
+                        image_url = None
+
+            best_selling_products.append({
+                "name": item.get('product__name', ''),
+                "category": item.get('product__category__name') or 'Chưa phân loại',
+                "sold": item.get('sold', 0),
+                "revenue": item.get('revenue', 0),
+                "image": image_url
+            })
+
+        low_stock_alerts = [
+            {"name": p.name, "left": p.stock}
+            for p in instance.get('low_stock_alerts', [])
+        ]
+        return {
+            "total_products": instance.get('total_products', 0),
+            "total_revenue": float(instance.get('total_revenue', 0) or 0),
+            "best_selling_products": best_selling_products,
+            "low_stock_alerts": low_stock_alerts
+        }
+

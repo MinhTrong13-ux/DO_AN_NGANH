@@ -5,7 +5,7 @@ import cloudinary
 import cloudinary.uploader
 import openpyxl
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import Q, F
 from django.db.models.aggregates import Sum, Count
 from django.db.models.functions import TruncMonth
 from django.http import HttpResponse
@@ -24,28 +24,11 @@ from .models import (
     DebtTransaction, DebtBalance, Harvest, RiceVariety, Commune,
     Province, BankName, CartItem, Cart, EventRegistration
 )
+from .paginators import CartItemPaginator
 from .utils import generate_vietqr_url, get_expense_category, generate_standard_process
-class CategoryViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixins.DestroyModelMixin,
-                      viewsets.GenericViewSet):
+class CategoryViewSet(viewsets.ReadOnlyModelViewSet):
     queryset = Category.objects.all()
     serializer_class = serializers.CategorySerializer
-    def get_permissions(self):
-        if self.action in ['create', 'update', 'destroy']:
-            return [perms.IsVerifiedStore()]
-        return [permissions.AllowAny()]
-    def create(self, request, *args, **kwargs):
-        s = self.get_serializer(data=request.data)
-        s.is_valid(raise_exception=True)
-        category = s.save(active=True)
-        return Response(self.get_serializer(category).data, status=status.HTTP_201_CREATED)
-    def update(self, request, *args, **kwargs):
-        instance = self.get_object()
-        s = self.get_serializer(instance, data=request.data)
-        s.is_valid(raise_exception=True)
-        category = s.save(active=True)
-        return Response(self.get_serializer(category).data, status=status.HTTP_200_OK)
-    def perform_destroy(self, instance):
-        instance.delete()
 
 
 class UserViewSet(viewsets.GenericViewSet):
@@ -95,6 +78,27 @@ class CompanyViewSet(BaseUserViewSet):
 class StoreViewSet(BaseUserViewSet):
     queryset = Store.objects.filter(is_active=True)
     serializer_class = serializers.StoreSerializer
+
+    @action(methods=['get'],detail=False, url_path='dashboard',permission_classes = [permissions.IsAuthenticated])
+    def dashboard(self, request):
+        store = request.user
+        raw_data = {
+        'total_products': Product.objects.filter(store=store, active=True).count(),
+            'total_revenue': Order.objects.filter(store=store).aggregate(
+                total=Sum('total')
+            )['total'],
+        'best_selling_products': OrderItem.objects.filter(product__store=store, product__active=True).values(
+    'product__name',
+            'product__category__name',
+            'product__image'
+        ).annotate(
+            sold=Sum('quantity'),
+            revenue=Sum(F('quantity') * F('price'))
+        ).order_by('-sold')[:5],
+                'low_stock_alerts': Product.objects.filter(store=store, active=True, stock__lt=10)[:5]
+    }
+        serializer = serializers.StoreDashboardSerializer(raw_data, context={'request': request})
+        return Response(serializer.data, status=status.HTTP_200_OK)
 
 class BankViewSet(viewsets.ReadOnlyModelViewSet):
     queryset = BankName.objects.filter(active=True)
@@ -215,7 +219,7 @@ class CropSeasonViewSet(mixins.ListModelMixin, mixins.DestroyModelMixin, viewset
         }, status=status.HTTP_201_CREATED)
 
 
-class DailyTaskViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixins.DestroyModelMixin,
+class DailyTaskViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin,
                        viewsets.GenericViewSet):
     queryset = DailyTask.objects.all()
     serializer_class = serializers.DailyTaskSerializer
@@ -395,8 +399,11 @@ class EventViewSet(mixins.ListModelMixin, mixins.DestroyModelMixin, viewsets.Gen
                     commune_name = farmer.commune.name
                 if getattr(farmer, 'province', None):
                     province_name = farmer.province.name
-            if getattr(reg, 'created_at', None):
-                local_dt = timezone.localtime(reg.created_at)
+            created_at = getattr(reg, 'created_at', None)
+            if created_at:
+                if timezone.is_naive(created_at):
+                    created_at = timezone.make_aware(created_at)
+                local_dt = timezone.localtime(created_at)
                 date_str = local_dt.strftime("%d/%m/%Y %H:%M")
             else:
                 date_str = ""
@@ -416,9 +423,7 @@ class EventViewSet(mixins.ListModelMixin, mixins.DestroyModelMixin, viewsets.Gen
         company = request.user.company
         total_events = Event.objects.filter(company=company, active=True).count()
         total_participants = EventRegistration.objects.filter(event__company=company,event__active=True).count()
-        top_event_obj = Event.objects.filter(company=company, active=True) \
-            .annotate(participant_count=Count('registrations')) \
-            .order_by('-participant_count').first()
+        top_event_obj = Event.objects.filter(company=company, active=True).annotate(participant_count=Count('registrations')).order_by('-participant_count').first()
 
         top_event = None
         if top_event_obj:
@@ -665,6 +670,7 @@ class CartItemViewSet(mixins.ListModelMixin, mixins.CreateModelMixin, mixins.Upd
                       viewsets.GenericViewSet):
     serializer_class = serializers.CartItemSerializer
     parser_classes = (MultiPartParser, JSONParser)
+    pagination_class = CartItemPaginator
     def get_permissions(self):
         return [perms.IsFarmer()]
     def get_queryset(self):
@@ -738,7 +744,12 @@ class DebtBalanceViewSet(viewsets.ReadOnlyModelViewSet):
     permission_classes = [permissions.IsAuthenticated]
 
     def get_queryset(self):
-        return DebtBalance.objects.filter(farmer=self.request.user.farmer)
+        user = self.request.user
+        if hasattr(user, 'farmer'):
+            return DebtBalance.objects.filter(farmer=user.farmer)
+        elif hasattr(user, 'store'):
+            return DebtBalance.objects.filter(store=user.store)
+        return DebtBalance.objects.none()
 
     @action(detail=False, methods=['get'])
     def summary(self, request):
@@ -752,6 +763,31 @@ class DebtBalanceViewSet(viewsets.ReadOnlyModelViewSet):
         transactions = debt_balance.transactions.all().order_by('-created_at')
         serializer =serializers.DebtTransactionSerializer(transactions, many=True)
         return Response(serializer.data)
+
+    @action(detail=True, methods=['post'], url_path='repayment')
+    def repayment(self, request, pk=None):
+        debt_balance = self.get_object()
+        amount_data = request.data.get('amount')
+        note = request.data.get('note', 'Nông dân thanh toán nợ')
+        if not amount_data:
+            return Response({'detail': 'Vui lòng nhập số tiền.'}, status=status.HTTP_400_BAD_REQUEST)
+        try:
+            amount = Decimal(str(amount_data))
+            if amount <= 0:
+                return Response({'detail': 'Số tiền phải lớn hơn 0.'}, status=status.HTTP_400_BAD_REQUEST)
+        except ValueError:
+            return Response({'detail': 'Số tiền không hợp lệ.'}, status=status.HTTP_400_BAD_REQUEST)
+        with transaction.atomic():
+            transaction_record = DebtTransaction.objects.create(
+                debt_balance=debt_balance,
+                amount=amount,
+                transaction_type='DECREASE',
+                note=note
+            )
+            debt_balance.total_amount -= amount
+            debt_balance.save()
+
+        return Response({'detail': 'Ghi nhận trả nợ thành công.'}, status=status.HTTP_201_CREATED)
 
 class HarvestViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixins.DestroyModelMixin,
                      viewsets.GenericViewSet):
